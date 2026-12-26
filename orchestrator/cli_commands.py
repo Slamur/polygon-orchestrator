@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from orchestrator.cascade import forecast_cascade, forecast_lines
 from orchestrator.checks.local_tests import (
     MANIFEST_FILENAME,
     TESTS_CACHE_DIRNAME,
@@ -366,6 +367,7 @@ def cmd_llm_generate(args: argparse.Namespace) -> int:
         args,
         force=args.force,
         fresh=args.fresh,
+        until_step=args.until,
         survivor_rounds=args.survivor_rounds,
         revise_attempts=args.revise_attempts,
     )
@@ -517,6 +519,8 @@ def cmd_llm_status(args: argparse.Namespace) -> int:
         templates_dir=args.templates_dir,
     )
     any_error = _print_step_statuses(args.problem_id, statuses, spec_error)
+    for line in forecast_lines(forecast_cascade(statuses)):
+        print(line)
     for line in _review_marks_warning(args):
         print(line)
     return 1 if any_error else 0

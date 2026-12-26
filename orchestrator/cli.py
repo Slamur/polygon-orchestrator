@@ -215,8 +215,17 @@ def build_parser() -> argparse.ArgumentParser:
     llm_commands = llm_parser.add_subparsers(dest="command", required=True)
 
     generate_parser = llm_commands.add_parser("generate", help="run generative steps")
-    generate_parser.add_argument(
+    generate_steps = generate_parser.add_mutually_exclusive_group()
+    generate_steps.add_argument(
         "--step", choices=STEP_ORDER, default=None, help="run only one step"
+    )
+    generate_steps.add_argument(
+        "--until",
+        choices=STEP_ORDER,
+        default=None,
+        metavar="STEP",
+        help="run the steps up to this one (included) and stop, to look at the result before "
+        "the steps after it run",
     )
     generate_parser.add_argument(
         "--force",
@@ -310,7 +319,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     llm_status_parser = llm_commands.add_parser(
         "status",
-        help="table step -> cache hit / stale / not run / uncertain, without calling the model",
+        help="table step -> cache hit / stale / not run / uncertain and a forecast of the model "
+        "calls of the next 'llm generate', without calling the model",
     )
     llm_status_parser.set_defaults(handler="cmd_llm_status")
 

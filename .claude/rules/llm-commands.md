@@ -17,12 +17,14 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
 
 ## Running: `llm` commands
 
-- `orchestrator <problem> llm generate [--step NAME] [--force | --fresh] [--survivor-rounds N]
+- `orchestrator <problem> llm generate [--step NAME | --until STEP] [--force | --fresh] [--survivor-rounds N]
   [--revise-attempts N]` —
   a run of the problem (all steps or one particular step); steps whose cache
   is valid are skipped automatically (see "Caching by spec hash" in
   `.claude/rules/steps.md`), the rest revise their current files
-  if they exist (see "Revision mode" there).
+  if they exist (see "Revision mode" there). `--until STEP` — the steps up to `STEP`,
+  it included, in the usual way (the cache, the revisions after a failed local run): the
+  author looks at the result before the cascade goes further.
   `--force` ignores the cache and calls the model again — also in revision
   mode; `--fresh` — again and from scratch, without the current files (implies
   `--force`). Between the solution stages `llm generate` runs the stage's solutions
@@ -85,6 +87,15 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   (what the model sees but what doesn't rerun the step, `.claude/rules/steps.md`, "Input and
   context") — `context changed: <parts>`: for information, `llm generate` runs nothing
   because of it.
+  After the table — a forecast (`orchestrator/cascade.py`): the number of strong/medium calls
+  of the steps the next `llm generate` runs, and the up-to-date steps that `may become stale`
+  if a step that runs rewrites the files they take as input, directly or through other steps
+  (`pipeline.STEP_DEPENDENCIES`; the context isn't a dependency). An upper bound of the
+  cascade: whether it happens depends on what the model changes. Not in it: the calls that
+  depend on the local runs' results (revisions with a failed run's report, `tests_survivors`
+  for solutions that start to survive, the code of the tests it adds). Why: the cascade used to
+  become visible only after an upstream step had rewritten its files, i.e. after the calls
+  were spent.
   `unknown` — the entry was written by another version of the hashing scheme (after an
   upgrade of the orchestrator, `.claude/rules/steps.md`, "The hashing scheme version"):
   whether the step is up to date can't be told. `llm generate`/`llm tutorial` stop on such
