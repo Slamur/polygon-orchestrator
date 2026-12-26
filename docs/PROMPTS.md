@@ -1987,7 +1987,9 @@ What to do for EACH surviving solution:
    (`tl`, `tl_ok`), the memory (`ml`) or both (`tl_ml`). For a time verdict the request
    gives the longest local time of the solution on the current tests and the problem's limits —
    the test must make it clearly slower than the TL, not borderline (the local time isn't
-   Polygon's).
+   Polygon's). A solution the request marks as borderline already exceeds the TL, but only
+   slightly: the input is of the right kind, make it heavier (maximal sizes, the worst
+   structure for this solution), don't look for another idea.
 2. Look at the current plan: why its tests don't reach this input (a parameter range,
    a structure no generator builds, a size not maximal).
 3. Add a test block that does: on the existing generators with other parameters if they
@@ -2084,10 +2086,10 @@ The number of tests of such a group must divide its points.
 ~~~
 {% endfor %}
 
-## Surviving solutions — no test from the script gets their verdict, or no test of a named group catches them
+## Surviving solutions — no test from the script gets their verdict, no test of a named group catches them, or they exceed the TL only slightly
 {% for survivor in survivors %}
 
-### {{ survivor.name }} (declared verdict: {{ survivor.verdict }}{% if survivor.max_seconds is not none %}; the longest local time on the current tests: {{ survivor.max_seconds }}s{% endif %}{% if survivor.caught_on_example %}; only a statement example catches it{% endif %}{% if survivor.get("uncaught_groups") %}; its verdict is caught, but it passes test group(s) {{ survivor.uncaught_groups | join(", ") }}, which its spec item or its `passes groups` comment says it fails{% endif %})
+### {{ survivor.name }} (declared verdict: {{ survivor.verdict }}{% if survivor.max_seconds is not none %}; the longest local time on the current tests: {{ survivor.max_seconds }}s{% endif %}{% if survivor.caught_on_example %}; only a statement example catches it{% endif %}{% if survivor.get("uncaught_groups") %}; its verdict is caught, but it passes test group(s) {{ survivor.uncaught_groups | join(", ") }}, which its spec item or its `passes groups` comment says it fails{% endif %}{% if survivor.get("borderline") %}; borderline: it exceeds the TL only slightly — it needs a heavier test, not a new idea{% endif %})
 ~~~
 {{ survivor.code }}
 ~~~

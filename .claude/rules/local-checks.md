@@ -89,7 +89,14 @@ Addressing problems and groups — in `.claude/rules/cli.md`.
   and on the generated tests — the examples don't count: `wa`, `re`, `il` that
   never got it — an error (the tests don't catch them), got it only on the examples —
   a warning; `tl`, `ml` (RE), `tl_ml` (TL or RE) — a warning (the time and memory are local). These solutions
-  stop at the first declared verdict on a generated test, `ok` and `tl_ok` go to the end.
+  stop at the first declared verdict on a generated test (not at a borderline TL, below), `ok` and `tl_ok` go to the end.
+  A `tl`/`tle`/`tl_ml` solution whose every catching test is a TL within
+  `solutions_run.BORDERLINE_FACTOR` (1.5) of the TL is borderline: a warning, `borderline` in
+  `summary()`, and in `llm generate` it goes to `tests_survivors` like a survivor. Why: the
+  tests don't really separate it from the intended solution. A borderline test neither stops
+  the solution nor skips the rest of its group — a later test may be heavier. Only the time:
+  memory isn't measured locally. A solution around 1.5 TL may flip between runs — an extra
+  call, accepted as a reason to look at the tests again.
   Test groups (`test_groups` in `constraints.yaml`, `orchestrator/checks/test_groups.py`):
   a test's group — the `-group=<N>` marker of its script line, the examples — group 0. The
   validator gets `--group <N>` (the examples — `--group 0`) in `local check --full` and

@@ -120,6 +120,47 @@ def test_skipped_while_every_wrong_solution_is_caught(spec, problem_dir, monkeyp
     assert tests_survivors.skip_detail(spec, **kwargs) is None
 
 
+def _borderline_run(spec, problem_dir, monkeypatch, seconds):
+    """The local runs over a slow solution with a TL of 2s that runs `seconds`."""
+    name = "tl_cpp_brute_draft.cpp"
+    (problem_dir / "solutions" / name).write_text("int main() {}\n", encoding="utf-8")
+    slow = SolutionOutcome(
+        name,
+        "tl",
+        frozenset({"OK", "TL"}),
+        tests=[Outcome("test 1", "TL" if seconds > 2 else "OK", seconds, generated=True)],
+        required=frozenset({"TL"}),
+        time_limit=2.0,
+    )
+    result = SolutionsRunResult(full=True, solutions=[slow])
+    monkeypatch.setattr(solutions_check, "run_solutions", lambda *a, **kw: result)
+    gate = GATES["run_slow"]
+    inputs = gate.load_inputs(PROBLEM_ID, spec, problems_dir=problem_dir.parent)
+    step = gate.run_step(
+        PROBLEM_ID, spec, {gate.INPUTS_KEY: inputs}, problems_dir=problem_dir.parent
+    )
+    return [n["explanation"] for n in step.notes if n["kind"] == "survived"]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "survives", "marked"), [(1.5, True, False), (2.5, True, True), (3.5, False, False)]
+)
+def test_borderline_solution_is_a_marked_survivor(
+    spec, problem_dir, monkeypatch, seconds, survives, marked
+):
+    notes = _borderline_run(spec, problem_dir, monkeypatch, seconds)
+    assert len(notes) == survives
+    assert any("borderline" in note for note in notes) == marked
+    found = tests_survivors.survivors(PROBLEM_ID, spec, problems_dir=problem_dir.parent)
+    assert [s["borderline"] for s in found] == ([marked] if survives else [])
+    if not marked:
+        return
+    _, upstream = tests_survivors.hash_inputs(PROBLEM_ID, spec, _upstream(spec, problem_dir))
+    assert upstream["survivors"][0]["borderline"] is True
+    _, mock_call = _run(spec, problem_dir, _plan())
+    assert "borderline: it exceeds the TL only slightly" in mock_call.call_args.args[2]
+
+
 def test_survivors_are_outdated_when_their_solution_changes(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
     assert [

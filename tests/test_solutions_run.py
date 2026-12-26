@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from orchestrator import cli
+from orchestrator.checks import solutions_run
 from orchestrator.checks.solutions_run import (
     ALLOWED_VERDICTS,
     STATUS_EXPECTED,
@@ -13,6 +14,7 @@ from orchestrator.checks.solutions_run import (
     _over_time,
     run_solutions,
 )
+from orchestrator.checks.solutions_run import TestOutcome as Outcome
 from orchestrator.spec import _ALLOWED_VERDICTS
 
 # The module's tests build and run C++/Java, see the slow marker in pyproject.toml.
@@ -531,6 +533,37 @@ def test_full_summary(tmp_path):
     assert survived["caught_by"] is None
     assert survived["caught_on_example"] is True
     yaml.safe_dump(summary)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "run"),
+    [
+        # Goes on after a borderline test and stops at one clearly over the TL.
+        ({1: 2.5, 2: 3.5, 3: 9.0}, [2.5, 3.5]),
+        ({1: 3.5, 2: 2.5, 3: 9.0}, [3.5]),
+    ],
+)
+def test_a_borderline_test_does_not_stop_the_solution(tmp_path, monkeypatch, seconds, run):
+    problem_dir = _full_problem(
+        tmp_path,
+        {"ma_py_sum_draft.py": OK_PY, "tl_py_brute_draft.py": OK_PY},
+        "gen_pair 1 1 > $\ngen_pair 2 1 > $\ngen_pair 3 1 > $\n",
+    )
+    (problem_dir / "limits.yaml").write_text(
+        "time_limit_seconds: 2\nmemory_limit_mb: 256\n", encoding="utf-8"
+    )
+    real = solutions_run._run_test
+    times = iter(seconds.values())
+
+    def fake(program, checker, test, *args):
+        outcome = real(program, checker, test, *args)
+        if program.command[-1].endswith("tl_py_brute_draft.py") and test.name.startswith("test"):
+            return Outcome(test.name, "TL", next(times))
+        return outcome
+
+    monkeypatch.setattr(solutions_run, "_run_test", fake)
+    slow = _by_name(run_solutions(problem_dir, full=True))["tl_py_brute_draft.py"]
+    assert [t.seconds for t in slow.tests if t.generated] == run
 
 
 def test_summary_without_full_has_no_survivors(tmp_path):
