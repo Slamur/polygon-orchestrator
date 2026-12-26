@@ -396,7 +396,8 @@ class StepRevision:
 
     `current_paths` — the step's current files: artifact name (as the
     model would return it, see the steps' `current_artifacts`) -> path. `previous_input_values`
-    — the previous run's input by parts (`CacheEntry.input_values`), from it the
+    — the previous run's input and context by parts (`CacheEntry.input_values`,
+    `context_values`), from it the
     model is shown what changed; `None` — unknown (there's no cache entry
     or it's older than `input_values`). `other_changes` — what else
     changed since the last run besides the input (the model, the prompt, the attached
@@ -478,6 +479,33 @@ def statement_io_section(spec: Any, *, include_output_and_legend: bool) -> dict[
     else:
         section["sample_examples"] = [{"input": ex.input} for ex in statement.sample_examples]
     return section
+
+
+# The fields of the `statement` section (`statement_io_section`) that are context, not
+# input: the model sees them, but rephrasing the legend or adding an example doesn't change
+# what the code is written to — that is the format (CLAUDE.md, "Core principles").
+STATEMENT_CONTEXT_FIELDS = ("legend_sketch", "sample_examples")
+
+
+def input_sections(sections: dict[str, Any]) -> dict[str, Any]:
+    """The spec sections of a step's prompt without the statement's context fields — the
+    part that goes into the input hash."""
+    statement = {
+        key: value
+        for key, value in sections["statement"].items()
+        if key not in STATEMENT_CONTEXT_FIELDS
+    }
+    return {**sections, "statement": statement}
+
+
+def context_sections(sections: dict[str, Any]) -> dict[str, Any]:
+    """The rest of `input_sections`: the statement's context fields."""
+    statement = {
+        key: value
+        for key, value in sections["statement"].items()
+        if key in STATEMENT_CONTEXT_FIELDS
+    }
+    return {"statement": statement}
 
 
 def render_user_prompt(
@@ -1190,6 +1218,7 @@ def run_generative_step(
     input_hash: str,
     resolve_artifact_path: Callable[[str], Path],
     input_values: dict[str, Any] | None = None,
+    context_values: dict[str, Any] | None = None,
     revision: StepRevision | None = None,
     prompts_dir: Path = PROMPTS_DIR,
     problems_dir: Path = PROBLEMS_DIR,
@@ -1228,6 +1257,10 @@ def run_generative_step(
     files are marked `.removed`, renames are applied. `None` — the model
     writes the files from scratch (the step's current files that aren't in the response stay
     on disk as is).
+
+    `context_values` — what the model sees besides the input (the step's `context_inputs`):
+    not hashed for the cache decision, but stored in the cache entry and shown to the model
+    in revision mode like the input.
 
     `resolve_artifact_path(filename)` — how to lay out the `artifacts` of the model's
     response into the `problems/<problem_id>/...` directories (each step has its own
@@ -1293,6 +1326,7 @@ def run_generative_step(
     are any.
     """
     input_values = input_values or {}
+    context_values = context_values or {}
     if saved_response is None:
         system_prompt = read_system_prompt(step_name, prompts_dir=prompts_dir)
         user_prompt = render_user_prompt(step_name, context, prompts_dir=prompts_dir)
@@ -1300,7 +1334,9 @@ def run_generative_step(
             user_prompt = (
                 user_prompt.rstrip("\n")
                 + "\n\n"
-                + render_revision_prompt(revision, input_values, prompts_dir=prompts_dir)
+                + render_revision_prompt(
+                    revision, {**input_values, **context_values}, prompts_dir=prompts_dir
+                )
             )
         context_documents = load_context_documents(
             step_name,
@@ -1328,6 +1364,8 @@ def run_generative_step(
         input_parts=input_parts_from_values(input_values),
         prompt_parts=compute_prompt_parts(step_name, **prompt_kwargs),
         input_values=input_values,
+        context_parts=input_parts_from_values(context_values),
+        context_values=context_values,
     )
 
     def check_status(response: ModelResponse) -> None:

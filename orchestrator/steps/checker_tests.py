@@ -42,7 +42,9 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     constraints_without_limits,
+    context_sections,
     existing_artifacts,
+    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -96,20 +98,35 @@ def hash_inputs(
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
     """`(spec section, upstream artifacts)`: the comparison rule and the statement's
-    input/output; the checker's code and `constraints.yaml` without TL/ML. The local run's
-    report isn't part of it (see `forced_rerun_reason`)."""
+    input/output format; `constraints.yaml` without TL/ML. The checker's code isn't part of
+    it: the local run catches a mismatch with the tests. Nor is the local run's report (see
+    `forced_rerun_reason`)."""
     _require_needed(problem_id, spec)
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    inputs = _inputs(problem_id, upstream_artifacts)
-    section = {
+    _inputs(problem_id, upstream_artifacts)
+    return input_sections(_sections(spec)), {
+        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml)
+    }
+
+
+def _sections(spec: ProblemSpec) -> dict[str, Any]:
+    return {
         "custom_comparison_notes": spec.checker.custom_comparison_notes,
         "statement": statement_io_section(spec, include_output_and_legend=True),
     }
-    upstream = {
-        CHECKER_FILENAME: inputs[_CHECKER_KEY],
-        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml),
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: the legend, the examples
+    and the checker's code.
+    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return context_sections(_sections(spec)), {
+        CHECKER_FILENAME: _inputs(problem_id, upstream_artifacts)[_CHECKER_KEY]
     }
-    return section, upstream
 
 
 def compute_input_hash(
@@ -183,11 +200,11 @@ def run_step(
     """Runs the `checker_tests` step for `problem_id`: writes `checker_tests.yaml`. A
     response whose tests don't parse (`check_checker_tests`) isn't applied."""
     section, upstream = hash_inputs(problem_id, spec, upstream_artifacts)
+    context_section, seen = context_inputs(problem_id, spec, upstream_artifacts)
     context = {
         "problem_id": spec.problem_id,
-        "custom_comparison_notes": section["custom_comparison_notes"],
-        "statement": section["statement"],
-        "checker_cpp": upstream[CHECKER_FILENAME],
+        **_sections(spec),
+        "checker_cpp": seen[CHECKER_FILENAME],
         "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
         "checker_run": _run_report(upstream_artifacts),
     }
@@ -213,6 +230,7 @@ def run_step(
         context=context,
         input_hash=compute_input_hash(problem_id, spec, upstream_artifacts),
         input_values=compute_input_values(section, upstream),
+        context_values=compute_input_values(context_section, seen),
         revision=revision,
         saved_response=saved_response,
         resolve_artifact_path=resolve_artifact_path,

@@ -454,6 +454,11 @@ What's important to know:
 
 - **Cache.** A step doesn't call the model if its part of the spec,
   the results of the previous steps, the prompts, the samples and the model didn't change.
+- **Not every edit reruns a step.** Rephrasing the legend or changing an example reruns only
+  the statement, an edit of the main solution's code — only the solutions translated from it;
+  the other steps see the new version the next time they run, and the local runs check the
+  files against it. `llm status` shows such steps as `cache hit — context changed: ...`. If
+  the edit does matter for a step — `llm generate --force --step NAME`.
 - **After an upgrade of the orchestrator** the cache may be of an older format: `llm status`
   shows `unknown`, and `llm generate` stops without calling the model. Run `llm accept`
   once for the problem. If you edited the spec or the files after the last `llm generate`,

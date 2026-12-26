@@ -20,6 +20,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
 from orchestrator.cache import compute_input_values
 from orchestrator.checks.validator_tests import (
@@ -42,7 +44,9 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     constraints_without_limits,
+    context_sections,
     existing_artifacts,
+    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -84,17 +88,46 @@ def hash_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: the statement's input format; the validator's
-    code and `constraints.yaml` without TL/ML. The local run's report isn't part of it (see
-    `forced_rerun_reason`)."""
+    """`(spec section, upstream artifacts)`: the statement's input format; the `validator`
+    section of `constraints.yaml` (what the validator checks) and the names of the test
+    groups (each needs a `VALID` test, also one the section doesn't mention). The
+    validator's code isn't part of it: the local run catches a mismatch with the tests. Nor
+    is the local run's report (see `forced_rerun_reason`)."""
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    inputs = _inputs(problem_id, upstream_artifacts)
-    section = {"statement": statement_io_section(spec, include_output_and_legend=False)}
-    upstream = {
-        VALIDATOR_FILENAME: inputs[_VALIDATOR_KEY],
+    _inputs(problem_id, upstream_artifacts)
+    return input_sections(_statement_sections(spec)), {
+        f"{CONSTRAINTS_ARTIFACT}: validator": _validator_section(constraints_yaml),
+        f"{CONSTRAINTS_ARTIFACT}: group names": group_names(constraints_yaml),
+    }
+
+
+def _statement_sections(spec: ProblemSpec) -> dict[str, Any]:
+    return {"statement": statement_io_section(spec, include_output_and_legend=False)}
+
+
+def _validator_section(constraints_yaml: str) -> Any:
+    """The `validator` section of `constraints.yaml`; the whole text, if it isn't a YAML
+    mapping (the steps that need it to be one report that)."""
+    try:
+        data = yaml.safe_load(constraints_yaml)
+    except yaml.YAMLError:
+        return constraints_yaml
+    return data.get("validator") if isinstance(data, dict) else constraints_yaml
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input,
+    the validator's code and the whole `constraints.yaml` without TL/ML.
+    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    return context_sections(_statement_sections(spec)), {
+        VALIDATOR_FILENAME: _inputs(problem_id, upstream_artifacts)[_VALIDATOR_KEY],
         CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml),
     }
-    return section, upstream
 
 
 def compute_input_hash(
@@ -171,13 +204,13 @@ def run_step(
 ) -> StepResult:
     """Runs the `validator_tests` step for `problem_id`: writes `validator_tests.yaml`. A
     response whose tests don't pass `check_validator_tests` isn't applied."""
-    section, upstream = hash_inputs(problem_id, spec, upstream_artifacts)
-    constraints_yaml = upstream[CONSTRAINTS_ARTIFACT]
+    context_section, seen = context_inputs(problem_id, spec, upstream_artifacts)
+    constraints_yaml = seen[CONSTRAINTS_ARTIFACT]
     groups = group_names(constraints_yaml)
     context = {
         "problem_id": spec.problem_id,
-        "statement": section["statement"],
-        "validator_cpp": upstream[VALIDATOR_FILENAME],
+        **_statement_sections(spec),
+        "validator_cpp": seen[VALIDATOR_FILENAME],
         "constraints_yaml": constraints_yaml,
         "groups": groups,
         "max_lines": MAX_LINES,
@@ -205,7 +238,8 @@ def run_step(
         problem_id=problem_id,
         context=context,
         input_hash=compute_input_hash(problem_id, spec, upstream_artifacts),
-        input_values=compute_input_values(section, upstream),
+        input_values=compute_input_values(*hash_inputs(problem_id, spec, upstream_artifacts)),
+        context_values=compute_input_values(context_section, seen),
         revision=revision,
         saved_response=saved_response,
         resolve_artifact_path=resolve_artifact_path,

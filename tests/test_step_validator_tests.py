@@ -114,12 +114,13 @@ def test_tests_that_do_not_parse_are_not_written(spec, problem_dir):
     assert not (problem_dir / VALIDATOR_TESTS_FILENAME).exists()
 
 
-def test_validator_edit_changes_the_input_hash(spec, problem_dir):
+def test_validator_edit_keeps_the_input_hash(spec, problem_dir):
+    """The code is context: the local run catches a mismatch with the tests."""
     problems_dir = problem_dir.parent
     before = validator_tests.compute_input_hash(PROBLEM_ID, spec, _upstream(spec, problems_dir))
     (problem_dir / "validator.cpp").write_text(VALIDATOR_CPP + "// edit\n")
     after = validator_tests.compute_input_hash(PROBLEM_ID, spec, _upstream(spec, problems_dir))
-    assert before != after
+    assert before == after
 
 
 def test_failed_run_makes_the_step_revise_with_its_report(spec, problem_dir, monkeypatch):

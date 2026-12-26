@@ -18,9 +18,9 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    is interactive (the spec has an `interactor` section). Input:
    `interactor.behavior_notes` (adaptivity, checking the final answer,
    solution errors, what to write to `tout` for the checker) + from `statement_draft`
-   the test format (`formal_input_sketch`, `indexing`, the examples' input — in
+   the test format (`formal_input_sketch`, `indexing` — in
    an interactive problem this is the interactor's input, not the solution's) and the protocol
-   `interaction_sketch`. Output: `interactor.cpp` (testlib,
+   `interaction_sketch`. Context: the examples' input. Output: `interactor.cpp` (testlib,
    `registerInteraction`). As with the checker, the model implements exactly the
    described behavior; whatever is missing — `uncertain`. The protocol of an
    interactive problem is also given to `statement_draft` (it writes

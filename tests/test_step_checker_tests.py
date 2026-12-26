@@ -116,11 +116,12 @@ def test_tests_that_do_not_parse_are_not_written(spec, problem_dir):
     assert not (problem_dir / CHECKER_TESTS_FILENAME).exists()
 
 
-def test_checker_edit_changes_the_input_hash(spec, problem_dir):
+def test_checker_edit_keeps_the_input_hash(spec, problem_dir):
+    """The code is context: the local run catches a mismatch with the tests."""
     before = checker_tests.compute_input_hash(PROBLEM_ID, spec, _upstream(spec, problem_dir.parent))
     (problem_dir / "checker.cpp").write_text(CHECKER_CPP + "// edit\n")
     after = checker_tests.compute_input_hash(PROBLEM_ID, spec, _upstream(spec, problem_dir.parent))
-    assert before != after
+    assert before == after
 
 
 def test_failed_run_makes_the_step_revise_with_its_report(spec, problem_dir, monkeypatch):

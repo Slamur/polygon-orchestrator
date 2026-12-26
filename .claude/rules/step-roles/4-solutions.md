@@ -49,10 +49,12 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    text of `constraints.yaml` from step 2 without TL/ML (the model derives time
    verdicts from the asymptotics and the variables' maximum values, and tuning the TL
    doesn't invalidate the solutions) + the statement from `statement_draft` in its
-   input/output part (`formal_input_sketch`, `formal_output_sketch`, `indexing`,
-   examples with answers, `legend_sketch` — to understand the terms of
-   `algorithm_hint`, not as a source of the author solution's algorithm) + the code of
-   the solutions it builds on: editing the main solution makes the later stages `stale`.
+   input/output part (`formal_input_sketch`, `formal_output_sketch`, `indexing`); for
+   `ok` — also the code of the main solution, which it translates: editing it makes `ok`
+   `stale`. Context: the examples with answers, `legend_sketch` (to understand the terms of
+   `algorithm_hint`, not as a source of the author solution's algorithm) and, for the stages
+   after `ok`, the code of the solutions they build on: editing it doesn't rerun them, their
+   local runs show whether their solutions still behave as named.
    A stage isn't needed — `skipped`: `ok` — one language and no `alternative_approaches`;
    `slow`/`wrong` — none of their verdicts in `wanted_verdicts` and the items (`slow`
    also runs for Java/Python in `languages`: a `tl_ok` with slow input/output).
@@ -74,8 +76,8 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    its own (`variables` or `special_property`; `solutions.special_groups`), otherwise
    `skipped`. One call for all such groups, the strong model. Its input: the spec part of
    the other stages (`algorithm_hint`, `languages`, the statement's input/output,
-   `intended_complexity`, `constraints.yaml` without TL/ML), the main solution, the groups
-   to consider, and how every solution of the earlier stages did on each group — `OK`, the
+   `intended_complexity`, `constraints.yaml` without TL/ML), the groups
+   to consider (the main solution's code — context), and how every solution of the earlier stages did on each group — `OK`, the
    verdict of the group's first non-OK test or `not run`, without times
    (`solutions_check.GROUP_RESULTS_KEY` in each local run's report, taken only from a run
    whose input is still current). For each group the model says in `notes`

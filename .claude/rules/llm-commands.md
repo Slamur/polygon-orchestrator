@@ -81,7 +81,10 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   changed after a spec edit.
   For `stale`, it shows what exactly changed (a spec field, an upstream artifact,
   a prompt or an attached document, the model) — from the hashes of the input parts
-  that the cache stores next to the overall hashes.
+  that the cache stores next to the overall hashes. For a `cache hit` whose context changed
+  (what the model sees but what doesn't rerun the step, `.claude/rules/steps.md`, "Input and
+  context") — `context changed: <parts>`: for information, `llm generate` runs nothing
+  because of it.
   `unknown` — the entry was written by another version of the hashing scheme (after an
   upgrade of the orchestrator, `.claude/rules/steps.md`, "The hashing scheme version"):
   whether the step is up to date can't be told. `llm generate`/`llm tutorial` stop on such
@@ -110,6 +113,8 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   spec to them. Steps that are `not run`, `uncertain` and without an artifact on disk aren't accepted.
   A step with conflicts (`conflict`) is accepted only once the author has
   resolved them and deleted the conflicts directory — even if the input didn't change.
+  A `cache hit` with a changed context is accepted too: the new context counts as seen, and
+  `llm status` stops naming it.
   An unapplied saved response of an accepted step is deleted. To the console — a
   line per step with a brief "what changed" (model, spec, prompt) and the path to
   the `llm_reports/accept.md` report, in which every accepted and not
