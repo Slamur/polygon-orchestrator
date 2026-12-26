@@ -32,13 +32,13 @@ The problem's TL (limits.yaml): {{ time_limit_seconds }}s.
 ## Groups with points for each test (points_policy: each_test)
 The number of tests of such a group must divide its points.
 {% for g in each_test_groups %}
-- group {{ g.name }}: {{ g.points }} points, {% if g.count is none %}a loop (`repeat`) in the current plan{% else %}{{ g.count }} test(s) now{% endif %}; it may grow to {{ g.allowed | join(", ") }} test(s)
+- group {{ g.name }}: {{ g.points }} points, {% if g.count is none %}a loop (`repeat`) in the current design{% else %}{{ g.count }} test(s) now{% endif %}; it may grow to {{ g.allowed | join(", ") }} test(s)
 {% endfor %}
 
 {% endif %}
-## The current plan (authoring/tests_plan.yaml) — keep it, only add
+## The current design (authoring/tests_design.yaml) — keep it, only add
 ~~~yaml
-{{ plan }}
+{{ design }}
 ~~~
 {% for name, code in main.items() %}
 
@@ -57,5 +57,5 @@ The number of tests of such a group must divide its points.
 ~~~
 {% endfor %}
 
-The task: return `tests_plan.yaml` — the current plan with tests that catch each
+The task: return `tests_design.yaml` — the current design with tests that catch each
 surviving solution, by the rules from the system message.

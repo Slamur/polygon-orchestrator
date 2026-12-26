@@ -7,11 +7,13 @@ import yaml
 from orchestrator import spec as spec_module
 from orchestrator.model_router import ModelResponse
 from orchestrator.spec import load_spec
+from orchestrator.steps import tests_plan_from_design
 from orchestrator.steps.base import StepRevision, StepUncertainError
 from orchestrator.steps.tests_design import PLAN_HEADER
 from orchestrator.steps.tests_plan import (
     TestsPlanError,
     _build_context_sections,
+    artifact_present,
     compute_input_hash,
     current_artifacts,
     each_test_errors,
@@ -191,7 +193,7 @@ def test_missing_constraints_upstream_artifact_raises(spec, tmp_path):
         run_step("valid-spec", spec, None, prompts_dir=PROMPTS_DIR, problems_dir=tmp_path)
 
 
-def test_confirmed_writes_design_and_the_plan_built_from_it(spec, tmp_path):
+def test_confirmed_writes_only_the_design(spec, tmp_path):
     result, mock_call = _run(spec, tmp_path)
 
     assert result.status == "confirmed"
@@ -199,14 +201,9 @@ def test_confirmed_writes_design_and_the_plan_built_from_it(spec, tmp_path):
     design = yaml.safe_load((authoring / "tests_design.yaml").read_text(encoding="utf-8"))
     assert design["problem_id"] == "valid-spec"
     assert ("problem_id", "restored") in [(n["field"], n["kind"]) for n in result.notes]
-    written = (authoring / "tests_plan.yaml").read_text(encoding="utf-8")
-    assert written.startswith(PLAN_HEADER)
-    plan = parse_tests_plan(written)
-    assert plan["problem_id"] == "valid-spec"
-    assert plan["tests"][0]["commands"] == ["gen_rand -n=maxN"]
-    assert set(result.artifact_paths) == {"tests_design.yaml", "tests_plan.yaml"}
-    # The design covers none of the spec's scenarios.
-    assert "specific_test_ideas[0]" in [n["field"] for n in result.notes]
+    assert set(result.artifact_paths) == {"tests_design.yaml"}
+    # The plan is built by the next step.
+    assert not (authoring / "tests_plan.yaml").exists()
 
     user_prompt = mock_call.call_args.args[2]
     assert "n_max: 100000" in user_prompt
@@ -231,44 +228,95 @@ def test_design_that_does_not_parse_is_not_written(spec, tmp_path):
 def test_the_model_returning_a_plan_is_a_conflict(spec, tmp_path):
     result, _ = _run(spec, tmp_path, artifacts={"tests_plan.yaml": PLAN_YAML})
 
-    assert "missing files: ['tests_design.yaml']" in result.not_applied_reason
+    assert result.not_applied_reason is not None
     assert not (tmp_path / "valid-spec" / "authoring" / "tests_plan.yaml").exists()
 
 
-def test_unchanged_design_rebuilds_the_plan_and_keeps_wrong_solution_blocks(spec, tmp_path):
-    _run(spec, tmp_path)
-    plan_path = tmp_path / "valid-spec" / "authoring" / "tests_plan.yaml"
-    plan = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
-    plan["generators"].append({"name": "gen_trap", "status": "proposed", "params": []})
-    plan["tests"] += [
-        {
-            "description": "edited by hand",
-            "status": "confirmed",
-            "covers": [],
-            "commands": ["gen_rand -n=1"],
-        },
-        {
-            "description": "trap",
-            "status": "proposed",
-            "covers": ["solutions/wa_cpp_x.cpp"],
-            "commands": ["gen_trap"],
-        },
-    ]
-    plan_path.write_text(yaml.safe_dump(plan), encoding="utf-8")
+TRAP = {
+    "covers": ["solutions/wa_cpp_x.cpp"],
+    "status": "proposed",
+    "what": "trap",
+    "tests": ["gen_rand -n=1"],
+    "repeat": None,
+}
 
-    revision = StepRevision(
-        current_paths=current_artifacts("valid-spec", spec, problems_dir=tmp_path)
-    )
-    assert set(revision.current_paths) == {"tests_design.yaml"}
-    result, _ = _run(
-        spec, tmp_path, artifacts={}, revision=revision, unchanged=["tests_design.yaml"]
-    )
+
+@pytest.mark.parametrize("revising", [True, False])
+def test_tests_for_wrong_solutions_dropped_by_the_model_are_put_back(spec, tmp_path, revising):
+    _run(spec, tmp_path)
+    path = tmp_path / "valid-spec" / "authoring" / "tests_design.yaml"
+    current = {**yaml.safe_load(path.read_text(encoding="utf-8")), "survivors": [TRAP]}
+    path.write_text(yaml.safe_dump(current, sort_keys=False), encoding="utf-8")
+    paths = current_artifacts("valid-spec", spec, problems_dir=tmp_path)
+    assert set(paths) == {"tests_design.yaml"}
+
+    result, _ = _run(spec, tmp_path, revision=StepRevision(paths) if revising else None)
 
     assert result.not_applied_reason is None
-    rebuilt = parse_tests_plan(plan_path.read_text(encoding="utf-8"))
-    assert [b["description"] for b in rebuilt["tests"]] == ["Random maximal tests", "trap"]
-    assert [g["name"] for g in rebuilt["generators"]] == ["gen_rand", "gen_trap"]
-    assert set(result.artifact_paths) == {"tests_plan.yaml"}
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["survivors"] == [TRAP]
+    [note] = [n for n in result.notes if n["field"] == "survivors"]
+    assert (note["kind"], "wa_cpp_x.cpp" in note["explanation"]) == ("restored", True)
+
+
+# --- tests_plan_from_design ---------------------------------------------------
+
+
+def _build_plan(spec, tmp_path, design=DESIGN_YAML):
+    path = tmp_path / "valid-spec" / "authoring" / "tests_design.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(design, encoding="utf-8")
+    upstream = {**UPSTREAM, "tests_design.yaml": design}
+    return tests_plan_from_design.run_step("valid-spec", spec, upstream, problems_dir=tmp_path)
+
+
+def test_plan_is_built_from_the_design(spec, tmp_path):
+    result = _build_plan(spec, tmp_path)
+
+    written = result.artifact_paths["tests_plan.yaml"].read_text(encoding="utf-8")
+    assert written.startswith(PLAN_HEADER)
+    plan = parse_tests_plan(written)
+    assert plan["problem_id"] == "valid-spec"
+    assert plan["tests"][0]["commands"] == ["gen_rand -n=maxN"]
+    # The design covers none of the spec's scenarios.
+    assert "specific_test_ideas[0]" in [n["field"] for n in result.notes]
+    assert _build_plan(spec, tmp_path).artifact_paths == {}
+
+
+def test_design_that_does_not_fit_leaves_the_plan(spec, tmp_path):
+    plan_path = _build_plan(spec, tmp_path).artifact_paths["tests_plan.yaml"]
+    before = plan_path.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="'gen_other' is not in 'generators'"):
+        _build_plan(spec, tmp_path, DESIGN_YAML.replace("- gen_rand -n", "- gen_other -n"))
+    assert plan_path.read_text(encoding="utf-8") == before
+
+
+def test_first_run_moves_the_tests_for_wrong_solutions_of_an_old_plan(spec, tmp_path):
+    authoring = tmp_path / "valid-spec" / "authoring"
+    authoring.mkdir(parents=True)
+    block = {k: v for k, v in TRAP.items() if k not in ("what", "tests")}
+    block |= {"description": "trap", "commands": TRAP["tests"]}
+    old = _plan(tests=[*_plan()["tests"], block])
+    (authoring / "tests_plan.yaml").write_text(yaml.safe_dump(old), encoding="utf-8")
+
+    result = _build_plan(spec, tmp_path)
+
+    assert set(result.artifact_paths) == {"tests_design.yaml", "tests_plan.yaml"}
+    design = yaml.safe_load((authoring / "tests_design.yaml").read_text(encoding="utf-8"))
+    assert design["survivors"] == [TRAP]
+    # Later the design is the only source: a test the author deleted stays deleted.
+    _build_plan(spec, tmp_path)
+    plan = parse_tests_plan((authoring / "tests_plan.yaml").read_text(encoding="utf-8"))
+    assert [b["description"] for b in plan["tests"]] == ["Random maximal tests"]
+
+
+def test_plan_without_a_design_is_kept(spec, tmp_path):
+    kwargs = {"problem_id": "valid-spec", "problems_dir": tmp_path}
+    assert tests_plan_from_design.skip_detail(spec, **kwargs) is None
+    authoring = tmp_path / "valid-spec" / "authoring"
+    authoring.mkdir(parents=True)
+    (authoring / "tests_plan.yaml").write_text(PLAN_YAML, encoding="utf-8")
+    assert "kept as is" in tests_plan_from_design.skip_detail(spec, **kwargs)
+    assert artifact_present("valid-spec", spec, problems_dir=tmp_path)
 
 
 def test_uncertain_raises_and_writes_nothing(spec, tmp_path):

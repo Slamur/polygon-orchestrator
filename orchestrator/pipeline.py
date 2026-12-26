@@ -79,6 +79,7 @@ from orchestrator.steps import (
     statement_draft,
     test_script_draft,
     tests_plan,
+    tests_plan_from_design,
     tests_survivors,
     tutorial_draft,
     validator_tests,
@@ -114,6 +115,7 @@ _STEP_MODULES: dict[str, ModuleType | Any] = {
     VALIDATOR_TESTS_STEP: validator_tests,
     VALIDATOR_TESTS_GATE_STEP: VALIDATOR_TESTS_GATE,
     "tests_plan": tests_plan,
+    "tests_plan_from_design": tests_plan_from_design,
     "generators_draft": generators_draft,
     "test_script_draft": test_script_draft,
     "run_tests": TESTS_GATE,
@@ -135,17 +137,19 @@ _UPSTREAM_PRODUCERS: dict[str, str] = {
     "constraints_pick": CONSTRAINTS_ARTIFACT,
     # It rewrites the author's values in the file.
     "constraints_from_spec": CONSTRAINTS_ARTIFACT,
-    "tests_plan": tests_plan.TESTS_PLAN_ARTIFACT,
-    # It extends the plan: the steps after it read the extended one.
-    "tests_survivors": tests_plan.TESTS_PLAN_ARTIFACT,
+    "tests_plan": tests_plan.TESTS_DESIGN_ARTIFACT,
+    "tests_plan_from_design": tests_plan.TESTS_PLAN_ARTIFACT,
+    # It extends the design: the steps after it read the extended one.
+    "tests_survivors": tests_plan.TESTS_DESIGN_ARTIFACT,
 }
 _STEP_UPSTREAM: dict[str, tuple[str, ...]] = {
     "constraints_from_spec": ("constraints_pick",),
     "limits_from_constraints": ("constraints_pick",),
     "scoring_table": ("constraints_pick",),
     "tests_plan": ("constraints_pick",),
-    "generators_draft": ("constraints_pick", "tests_plan"),
-    "test_script_draft": ("constraints_pick", "tests_plan"),
+    "tests_plan_from_design": ("constraints_pick", "tests_plan"),
+    "generators_draft": ("constraints_pick", "tests_plan_from_design"),
+    "test_script_draft": ("constraints_pick", "tests_plan_from_design"),
     **{stage.STEP_NAME: ("constraints_pick",) for stage in STAGES.values()},
     VALIDATOR_TESTS_STEP: ("constraints_pick",),
     CHECKER_TESTS_STEP: ("constraints_pick",),
@@ -1085,7 +1089,7 @@ def _revising_steps(gate_step: str, problem_id: str, spec: Any, problems_dir: Pa
 
 
 def _survivor_rounds(result: PipelineResult, run_steps, survivor_rounds: int) -> None:
-    """After `tests_survivors` extended the plan: the code of the plan and the local runs
+    """After `tests_survivors` extended the design: the plan, its code and the local runs
     again (`SURVIVOR_RECHECK_STEPS`), and while solutions still survive and rounds remain —
     `tests_survivors` again, even if the survivors are the same (the tests it added
     didn't catch them)."""
@@ -1097,7 +1101,7 @@ def _survivor_rounds(result: PipelineResult, run_steps, survivor_rounds: int) ->
             StepOutcome(
                 f"round {round_number}",
                 OUTCOME_RECHECK,
-                "the plan got tests for surviving solutions — writing their code and "
+                "the design got tests for surviving solutions — writing their code and "
                 "running the solutions again",
             )
         )

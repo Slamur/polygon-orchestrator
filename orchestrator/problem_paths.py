@@ -51,8 +51,8 @@ PROBLEM_ROOTS = (PROBLEMS_DIR, EXAMPLES_DIR)
 AUTHORING_DIRNAME = "authoring"
 SPEC_FILENAME = "spec.yaml"
 CONSTRAINTS_FILENAME = "constraints.yaml"
-# The result of the `tests_plan` step — the plan of generators and tests, built by the
-# orchestrator from the test design the model writes.
+# The plan of generators and tests, built by `tests_plan_from_design` from the test design —
+# the result of the `tests_plan` step.
 TESTS_PLAN_FILENAME = "tests_plan.yaml"
 TESTS_DESIGN_FILENAME = "tests_design.yaml"
 # The constraints cell of each subtask of the statement's subtasks table, written by the

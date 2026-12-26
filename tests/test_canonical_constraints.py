@@ -76,6 +76,7 @@ def test_a_value_changes_the_hashes(problems_dir, constraints):
     changed = _changed(problems_dir, constraints, "max: 100000", "max: 200000")
     assert changed == {
         "tests_plan",
+        "tests_plan_from_design",
         "generators_draft",
         "test_script_draft",
         "solutions_main",

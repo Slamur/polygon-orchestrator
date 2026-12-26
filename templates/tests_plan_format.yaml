@@ -1,4 +1,5 @@
-# The format of tests_plan.yaml — the result of the tests_plan step. From it the
+# The format of tests_plan.yaml — built by the orchestrator from tests_design.yaml (the
+# tests_plan_from_design step; edit the design, not the plan). From it the
 # generators_draft step writes the generators (per generators entry — the file
 # generators/<name>.cpp), and the test_script_draft step — the test-script (from the
 # constants and tests entries). Neither of them sees the problem's spec: everything needed

@@ -43,6 +43,7 @@ test_groups:
 """
 SCORING_STEPS = {
     "tests_plan",
+    "tests_plan_from_design",
     "test_script_draft",
     "tests_survivors",
     "scoring_table",

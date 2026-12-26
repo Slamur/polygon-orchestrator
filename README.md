@@ -405,8 +405,9 @@ policies of the spec into `constraints.yaml` — editing them in the spec calls 
 it) → `limits_from_constraints` (mechanical, without the model) → `validator_tests` (the model
 writes `validator_tests.yaml`, boundary tests of every reading and check of the validator)
 → `run_validator_tests` (mechanical: the validator on them) → `tests_plan` (the test
-design `tests_design.yaml` from the model; the orchestrator builds the plan
-`tests_plan.yaml` from it, computing the design's formulas for each test group) → `generators_draft` (generators from the plan) → `test_script_draft`
+design `tests_design.yaml` from the model) → `tests_plan_from_design` (mechanical: the plan
+`tests_plan.yaml` from the design, with its formulas computed for each test group — so editing
+the design by hand rebuilds the plan without the model) → `generators_draft` (generators from the plan) → `test_script_draft`
 (the test-script from the plan) → `run_tests` (mechanical: the tests from the script and
 the validator on them, as `local check --full`) → `scoring_table` (mechanical: the
 statement's subtasks table, only with test groups) → `checker_draft` (only with
@@ -420,8 +421,8 @@ examples into `checker_tests.auto.yaml`, the checker on all of them) → `soluti
 `run_wrong` → `solutions_groups` → `run_groups` (only with test groups that have limits of
 their own: for each such group the model says whether it sees a solution specific to it, and
 writes it if so) → `tests_survivors` (tests for the wrong solutions no test catches, or no
-test of a group their spec item says they fail, and for `tl` solutions only just over the TL; after it
-the generators, the script and the runs again). Separately, only via the `llm tutorial` command, —
+test of a group their spec item says they fail, and for `tl` solutions only just over the TL, added to the design's section `survivors`; after it
+the plan, the generators, the script and the runs again). Separately, only via the `llm tutorial` command, —
 `tutorial_draft` (the tutorial from a draft).
 
 With `constraints.test_groups_hint` in the spec, `statement_draft` also writes
@@ -703,9 +704,10 @@ problems/<problem path>/   your problems (not in git)
   authoring/spec.yaml        the spec — the input of all steps
   authoring/constraints.yaml limits, groups, what the validator checks
   authoring/tests_design.yaml the test design: generators and test templates with formulas over
-                             a group's limits — written by tests_plan, edit it rather than the plan
-  authoring/tests_plan.yaml  the test plan built from the design (rebuilt on every tests_plan run;
-                             blocks tests_survivors added are kept)
+                             a group's limits — written by tests_plan, the tests for wrong solutions
+                             (survivors) by tests_survivors; edit it rather than the plan
+  authoring/tests_plan.yaml  the test plan built from the design (rebuilt whenever the design or
+                             the limits change)
   authoring/draft-tutorial.md a free-form tutorial draft for llm tutorial
   statement/<code>/          the statement (.tex) and tutorial (optional tutorial.tex) in a language: ru/, en/, …
   statement/examples/        examples — shared by all languages

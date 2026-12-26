@@ -61,7 +61,7 @@ def test_generator_params_reads_opt_names():
 def test_missing_plan_raises(spec, tmp_path):
     with pytest.raises(ValueError, match="tests_plan.yaml"):
         run_step("valid-spec", spec, {"constraints.yaml": "n: 1"}, problems_dir=tmp_path)
-    with pytest.raises(ValueError, match="fix authoring/tests_plan.yaml"):
+    with pytest.raises(ValueError, match="fix authoring/tests_design.yaml"):
         run_step("valid-spec", spec, _upstream("generators: []"), problems_dir=tmp_path)
 
 

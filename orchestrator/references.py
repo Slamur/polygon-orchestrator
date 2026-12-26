@@ -69,8 +69,8 @@ REFERENCE_DOCUMENTS: dict[str, list[str]] = {
         TEST_SCRIPT_FILENAME,
     ],
     "generators_draft": [TESTS_PLAN_FILENAME, "generators/*.cpp"],
-    # A sample's plan with its tests for wrong solutions and the solutions themselves.
-    "tests_survivors": [TESTS_PLAN_FILENAME, "solutions/*"],
+    # A sample's design and plan with its tests for wrong solutions and the solutions themselves.
+    "tests_survivors": [TESTS_DESIGN_FILENAME, TESTS_PLAN_FILENAME, "solutions/*"],
     "test_script_draft": [
         "constraints.yaml",
         TESTS_PLAN_FILENAME,

@@ -104,6 +104,7 @@ _SKIPPED_STEPS = {
 _MECHANICAL_STEPS = {
     "constraints_from_spec",
     "limits_from_constraints",
+    "tests_plan_from_design",
     "run_validator_tests",
     "run_tests",
     "scoring_table",
@@ -526,7 +527,7 @@ def test_only_step_picks_up_tests_plan_from_disk(spec_file, tmp_path):
 
     result, mock_call = run_generators()
     assert result.outcomes[0].status == pipeline.OUTCOME_ERROR
-    assert "'tests_plan' step must succeed first" in result.outcomes[0].detail
+    assert "'tests_plan_from_design' step must succeed first" in result.outcomes[0].detail
     mock_call.assert_not_called()
 
     plan_path = problems_dir / "p1" / "authoring" / "tests_plan.yaml"
@@ -1156,21 +1157,21 @@ def test_existing_solutions_of_a_stage_that_never_ran_are_kept(spec_file, tmp_pa
 def _survivor_responses():
     import yaml
 
-    plan = yaml.safe_load(_TESTS_PLAN_YAML)
-    plan["tests"].append(
+    design = yaml.safe_load(_TESTS_DESIGN_YAML)
+    design["survivors"] = [
         {
-            "description": "The bound",
-            "status": "proposed",
             "covers": ["solutions/wa_cpp_off_draft.cpp"],
-            "commands": ["gen_rand -n=1"],
+            "status": "proposed",
+            "what": "The bound",
+            "tests": ["gen_rand -n=1"],
             "repeat": None,
         }
-    )
+    ]
     responses = dict(_RESPONSES)
     # `safe_dump` sorts the keys — the step keeps the current entries as they are, so the
     # generators stay cache hits of generators_draft.
     responses["tests_survivors"] = ModelResponse(
-        status="proposed", artifacts={"tests_plan.yaml": yaml.safe_dump(plan)}
+        status="proposed", artifacts={"tests_design.yaml": yaml.safe_dump(design)}
     )
     return responses
 
@@ -1231,6 +1232,41 @@ def test_survivor_rounds_extend_the_plan_and_rerun_its_code(
     ) as mock_call:
         _run(problems_dir, survivor_rounds=1 if rounds else 0)
     assert "tests_survivors" not in [c.args[0] for c in mock_call.call_args_list]
+
+
+def test_manual_design_edit_rebuilds_the_plan_without_calling_its_model(
+    spec_file, tmp_path, monkeypatch
+):
+    _stub_survivor(monkeypatch)
+    responses = _survivor_responses()
+    problems_dir = tmp_path / "problems"
+    with patch(
+        "orchestrator.model_router.call_model", side_effect=lambda step, *a, **kw: responses[step]
+    ):
+        _run(problems_dir, survivor_rounds=1)
+    authoring = problems_dir / "p1" / "authoring"
+    design_path = authoring / "tests_design.yaml"
+    design = design_path.read_text(encoding="utf-8")
+
+    # A comment changes nothing, an edited test — the plan and the script written from it.
+    design_path.write_text("# checked\n" + design, encoding="utf-8")
+    assert _statuses(problems_dir)["tests_plan_from_design"].state == pipeline.STATUS_CACHE_HIT
+    design_path.write_text(design.replace("-n=maxN", "-n=7"), encoding="utf-8")
+    statuses = _statuses(problems_dir)
+    assert statuses["tests_plan"].state == pipeline.STATUS_CACHE_HIT
+    assert statuses["tests_plan_from_design"].state == pipeline.STATUS_STALE
+
+    with patch(
+        "orchestrator.model_router.call_model", side_effect=lambda step, *a, **kw: responses[step]
+    ) as mock_call:
+        result = _run(problems_dir, survivor_rounds=0)
+
+    assert result.ok
+    assert [c.args[0] for c in mock_call.call_args_list] == ["test_script_draft"]
+    plan = (authoring / "tests_plan.yaml").read_text(encoding="utf-8")
+    assert "gen_rand -n=7" in plan
+    # The test for the surviving solution is in the design, so in the rebuilt plan too.
+    assert "solutions/wa_cpp_off_draft.cpp" in plan
 
 
 def test_failed_local_tests_stop_then_the_test_steps_revise_with_the_report(
@@ -1319,13 +1355,14 @@ def test_failed_local_tests_are_revised_in_the_same_run(spec_file, tmp_path, mon
     assert result.outcomes[gate].status == pipeline.OUTCOME_FAILED
     assert result.outcomes[gate + 1].status == pipeline.OUTCOME_RECHECK
     # The test steps revise, the run passes, the pipeline goes on to the end.
-    assert names[gate + 2 : gate + 6] == [
+    assert names[gate + 2 : gate + 7] == [
         "tests_plan",
+        "tests_plan_from_design",
         "generators_draft",
         "test_script_draft",
         "run_tests",
     ]
-    assert result.outcomes[gate + 5].status == pipeline.OUTCOME_CONFIRMED
+    assert result.outcomes[gate + 6].status == pipeline.OUTCOME_CONFIRMED
     assert names[-1] == "tests_survivors"
     # The run revises itself: the failure doesn't advise running 'llm generate' again.
     assert "llm generate" not in result.outcomes[gate].detail

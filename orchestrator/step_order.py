@@ -12,8 +12,8 @@ from __future__ import annotations
 
 # The order of the steps is fixed (CLAUDE.md, "Role of each generative step"):
 # each next step may depend on the artifacts of the previous ones. `tests_plan`,
-# `generators_draft` and `test_script_draft` — test preparation: the plan, then
-# code from it; `run_tests` — their local generation, a mechanical check: the tests from
+# `tests_plan_from_design`, `generators_draft` and `test_script_draft` — test preparation: the
+# design, the plan built from it mechanically, then the plan's code; `run_tests` — their local generation, a mechanical check: the tests from
 # the script and the validator on them (CLAUDE.md, item 3); `scoring_table` — the
 # statement's subtasks table, mechanically, once the number of tests of each group is known. `checker_draft` depends on nothing (unlike its neighbors in the
 # order), but is kept next to them — logically it's also part of the problem's test infrastructure,
@@ -41,6 +41,7 @@ STEP_ORDER: list[str] = [
     "validator_tests",
     "run_validator_tests",
     "tests_plan",
+    "tests_plan_from_design",
     "generators_draft",
     "test_script_draft",
     "run_tests",
@@ -90,10 +91,10 @@ GATE_STEPS: frozenset[str] = frozenset(
 )
 
 SURVIVORS_STEP = "tests_survivors"
-# What `tests_survivors` changes and what checks it: the code of the extended plan and the
-# local runs over the new tests (the rest of these steps are cache hits).
+# What `tests_survivors` changes and what checks it: the plan built from the extended design,
+# its code and the local runs over the new tests (the rest of these steps are cache hits).
 SURVIVOR_RECHECK_STEPS: list[str] = STEP_ORDER[
-    STEP_ORDER.index("generators_draft") : STEP_ORDER.index("run_groups") + 1
+    STEP_ORDER.index("tests_plan_from_design") : STEP_ORDER.index("run_groups") + 1
 ]
 
 # Steps by a separate command, outside `STEP_ORDER`: `llm generate` doesn't run them,
@@ -108,7 +109,13 @@ LLM_STEPS: list[str] = [*STEP_ORDER, *ON_DEMAND_STEPS]
 # Steps from `STEP_ORDER` without a model call and without prompts: the result is derived
 # mechanically from the files of the previous steps.
 MECHANICAL_STEPS: frozenset[str] = frozenset(
-    {"constraints_from_spec", "limits_from_constraints", "scoring_table", *GATE_STEPS}
+    {
+        "constraints_from_spec",
+        "limits_from_constraints",
+        "tests_plan_from_design",
+        "scoring_table",
+        *GATE_STEPS,
+    }
 )
 
 # Steps whose files, if they exist while the step has never run, are kept as is

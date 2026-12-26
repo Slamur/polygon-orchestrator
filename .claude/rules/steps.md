@@ -146,7 +146,9 @@ used in `orchestrator/pipeline.py` before calling
   isn't part of it: the base plan doesn't design tests for wrong approaches);
   `tests_survivors` → the surviving solutions (name, verdict, uncaught groups, code) + the
   input format + `algorithm_hint` + `constraints.yaml` without
-  TL/ML (the current plan — only the context of the call); `generators_draft` → the input format +
+  TL/ML (the current design — only the context of the call); the mechanical
+  `tests_plan_from_design` → `tests_design.yaml` by its values + `constraints.yaml` without
+  TL/ML; `generators_draft` → the input format +
   `constraints.yaml` without TL/ML + each generator of `tests_plan.yaml`
   as a separate part; `test_script_draft` → `generation.script_style` +
   `constraints.yaml` without TL/ML + `constants`, `tests` and the plan's generator
@@ -170,7 +172,8 @@ used in `orchestrator/pipeline.py` before calling
   `constraints.yaml` — in the same canonical form, but with TL/ML
   (`base.input_file_hashes`). Of the test groups every step hashes the name and the limits
   (`test_groups.GROUP_LIMIT_FIELDS`); the points and policies (`GROUP_SCORING_FIELDS`) — only
-  `tests_plan`, `test_script_draft`, `tests_survivors`, `scoring_table` and `run_tests` (the
+  `tests_plan`, `tests_plan_from_design`, `test_script_draft`, `tests_survivors`,
+  `scoring_table` and `run_tests` (the
   number of tests of an `each_test` group must divide its points), the `dependencies`
   (`GROUP_DEPENDENCY_FIELDS`) — these steps and the local runs of the solutions (a group is
   judged after the groups it depends on). The model still sees all of them in the file. A

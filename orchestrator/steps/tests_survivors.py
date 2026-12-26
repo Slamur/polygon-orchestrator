@@ -1,21 +1,22 @@
 """Step 3, after the solutions — tests for the wrong solutions the tests don't catch,
 CLAUDE.md, "Role of each generative step", item 3.
 
-The base test plan (`tests_plan`) doesn't design tests for particular wrong solutions:
+The base test design (`tests_plan`) doesn't design tests for particular wrong solutions:
 they are added here, and only for the solutions that the local runs of
 `solutions_slow`, `solutions_wrong` and `solutions_groups` report as surviving — no test
 from the script gets their declared verdict (the examples don't count), or no test of a
 group catches a solution whose spec item (or `passes groups` comment) says it fails the
 group (`uncaught_groups`: the tests are
 added in those groups). The response is the same
-`authoring/tests_plan.yaml` with new blocks (`covers: solutions/<name>`) and, if
-needed, new generators; the current plan is kept as is (`tests_plan.check_plan_extends`).
-After the step the pipeline writes the code of the plan again and reruns the solutions
+`authoring/tests_design.yaml` with new entries of its section `survivors` (`covers:
+solutions/<name>`) and, if needed, new generators; the current design is kept as is
+(`tests_design.check_design_extends`). After the step the pipeline builds the plan from the
+design (`tests_plan_from_design`), writes its code again and reruns the solutions
 (`pipeline.run_pipeline`, `survivor_rounds`).
 
 The input — the survivors (name, verdict, code), the main solution, the input format,
-the legend, `algorithm_hint` and `constraints.yaml` without TL/ML. The current plan
-isn't part of it — it's the context of the call: so the plan this step itself extends
+the legend, `algorithm_hint` and `constraints.yaml` without TL/ML. The current design
+isn't part of it — it's the context of the call: so the design this step itself extends
 doesn't make it `stale`. The survivors are still the same after the step — the next
 run doesn't call the model again for them; some of them were caught — the rest are a
 new input.
@@ -30,9 +31,9 @@ from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
 from orchestrator.cache import compute_input_values
 from orchestrator.limits import LIMITS_FILENAME, LimitsError, parse_limits
 from orchestrator.model_contracts import ModelResponse
-from orchestrator.problem_paths import TESTS_PLAN_FILENAME, authoring_path
+from orchestrator.problem_paths import TESTS_DESIGN_FILENAME, authoring_path
 from orchestrator.references import reference_documents
-from orchestrator.spec import ProblemSpec
+from orchestrator.spec import ProblemSpec, TestGroupHint
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -51,15 +52,16 @@ from orchestrator.steps.base import (
 )
 from orchestrator.steps.constraints_pick import set_spec_problem_id
 from orchestrator.steps.solutions import GATES, SOLUTIONS_SUBDIR, main_solution, solution_files
-from orchestrator.steps.tests_plan import (
-    TESTS_PLAN_ARTIFACT,
-    check_plan_extends,
-    dump_plan_part,
-    each_test_counts,
-    each_test_errors,
-    parse_tests_plan,
+from orchestrator.steps.tests_design import (
+    build_tests_plan,
+    check_design_extends,
+    keep_current_entries,
+    parse_tests_design,
+    plan_from_design,
 )
-from orchestrator.test_groups import GROUP_AUTHOR_FIELDS, TestGroupsError, parse_test_groups
+from orchestrator.steps.tests_design import parse_limits as parse_design_limits
+from orchestrator.steps.tests_plan import block_groups, each_test_counts, parse_tests_plan
+from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
 
 STEP_NAME = "tests_survivors"
 INPUTS_KEY = f"{STEP_NAME}: inputs"
@@ -93,7 +95,7 @@ def skip_detail(
 def load_inputs(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Any]:
-    """The survivors with their code, the main solution and the current plan."""
+    """The survivors with their code, the main solution and the current design."""
     problem_dir = Path(problems_dir) / problem_id
     files = solution_files(problem_dir)
     found = [
@@ -102,11 +104,11 @@ def load_inputs(
         if survivor["name"] in files
     ]
     main = main_solution(files)
-    plan_path = authoring_path(problem_dir, TESTS_PLAN_FILENAME)
+    design_path = authoring_path(problem_dir, TESTS_DESIGN_FILENAME)
     return {
         "survivors": found,
         "main": {main: files[main].read_text(encoding="utf-8")} if main else {},
-        "plan": plan_path.read_text(encoding="utf-8") if plan_path.is_file() else None,
+        "design": design_path.read_text(encoding="utf-8") if design_path.is_file() else None,
         "time_limit_seconds": _time_limit(problem_dir),
     }
 
@@ -125,9 +127,9 @@ def _inputs(problem_id: str, upstream_artifacts: dict[str, Any] | None) -> dict[
     if not upstream_artifacts or INPUTS_KEY not in upstream_artifacts:
         raise ValueError(f"Step '{STEP_NAME}' for '{problem_id}': the survivors aren't loaded")
     inputs = upstream_artifacts[INPUTS_KEY]
-    if inputs["plan"] is None:
+    if inputs["design"] is None:
         raise ValueError(
-            f"Step '{STEP_NAME}' for '{problem_id}': no authoring/{TESTS_PLAN_FILENAME} — "
+            f"Step '{STEP_NAME}' for '{problem_id}': no authoring/{TESTS_DESIGN_FILENAME} — "
             "the 'tests_plan' step must succeed first"
         )
     return inputs
@@ -180,14 +182,10 @@ def context_inputs(
     }
 
 
-def each_test_targets(plan: dict[str, Any], constraints_yaml: str) -> list[dict[str, Any]]:
+def each_test_targets(plan: dict[str, Any], groups: list[TestGroupHint]) -> list[dict[str, Any]]:
     """For the prompt: each `each_test` group with its points, its number of tests in the
     current plan (`None` — a loop) and the larger numbers it may grow to (divisors of the
     points: every test of the group is worth the same)."""
-    try:
-        groups = parse_test_groups(constraints_yaml) or []
-    except TestGroupsError:
-        return []
     counts = each_test_counts(list(plan.get("tests") or []), groups)
     targets = []
     for group in groups:
@@ -218,76 +216,62 @@ def extra_context_documents(
 def primary_artifact_path(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> Path:
-    return authoring_path(Path(problems_dir) / problem_id, TESTS_PLAN_ARTIFACT)
+    return authoring_path(Path(problems_dir) / problem_id, TESTS_DESIGN_FILENAME)
 
 
 def current_artifacts(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Path]:
-    """No revision mode: the current plan is always in the request (`run_step`), and the
+    """No revision mode: the current design is always in the request (`run_step`), and the
     response extends it."""
     return {}
 
 
-def keep_current_entries(current: dict[str, Any], text: str) -> str:
-    """The plan `text` with every entry equal to one of the `current` plan replaced by that
-    entry itself: the model may reorder the keys of an entry it kept, and the next steps
-    hash entries as YAML text (`tests_plan.dump_plan_part`) — a kept generator must stay
-    a cache hit of `generators_draft`."""
-    plan = parse_tests_plan(text)
-    for key in ("generators", "constants", "tests"):
-        kept = list(current.get(key) or [])
-        plan[key] = [next((e for e in kept if e == entry), entry) for entry in plan.get(key) or []]
-    return dump_plan_part(plan)
-
-
-def _block_groups(test: dict[str, Any]) -> set[str]:
-    group = test.get("group")
-    groups = group if isinstance(group, list) else [] if group is None else [group]
-    return {str(name).strip() for name in groups}
-
-
-def _postprocess(spec: ProblemSpec, current: dict[str, Any], survivors: list[dict[str, Any]]):
-    """The `problem_id` in the plan — from the spec, the current plan's entries — as they
-    are (`keep_current_entries`); an `uncovered` note for each survivor that no block of the
-    plan refers to, and for each of its `uncaught_groups` that no block referring to it is
-    in."""
-    set_problem_id = set_spec_problem_id(spec.problem_id, TESTS_PLAN_ARTIFACT)
+def _postprocess(
+    spec: ProblemSpec,
+    current: dict[str, Any],
+    survivors: list[dict[str, Any]],
+    constraints_yaml: str,
+):
+    """The `problem_id` in the design — from the spec, the current design's entries — as they
+    are (`tests_design.keep_current_entries`); an `uncovered` note for each survivor that no
+    test of the design refers to, and for each of its `uncaught_groups` that no test referring
+    to it is in."""
+    set_problem_id = set_spec_problem_id(spec.problem_id, TESTS_DESIGN_FILENAME)
 
     def postprocess(artifacts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
-        text = artifacts.get(TESTS_PLAN_ARTIFACT)
+        text = artifacts.get(TESTS_DESIGN_FILENAME)
         if text is None:
             return artifacts, []
-        artifacts = {**artifacts, TESTS_PLAN_ARTIFACT: keep_current_entries(current, text)}
+        artifacts = {**artifacts, TESTS_DESIGN_FILENAME: keep_current_entries(current, text)}
         artifacts, notes = set_problem_id(artifacts)
-        text = artifacts[TESTS_PLAN_ARTIFACT]
+        plan = parse_tests_plan(
+            plan_from_design(artifacts[TESTS_DESIGN_FILENAME], constraints_yaml, spec.problem_id)
+        )
         covered: dict[str, set[str]] = {}
-        for test in parse_tests_plan(text).get("tests") or []:
+        for test in plan["tests"]:
             for item in test.get("covers") or []:
-                covered.setdefault(str(item).strip(), set()).update(_block_groups(test))
+                covered.setdefault(str(item).strip(), set()).update(block_groups(test))
         notes = [*notes]
         for survivor in survivors:
             field = f"{COVERS_PREFIX}{survivor['name']}"
             if field not in covered:
-                notes.append(
-                    {
-                        "field": field,
-                        "kind": "uncovered",
-                        "explanation": f"no test of {TESTS_PLAN_ARTIFACT} covers it "
-                        "(tests[].covers) — it may survive the tests again",
-                    }
-                )
-                continue
-            missing = [g for g in survivor.get("uncaught_groups") or [] if g not in covered[field]]
-            if missing:
-                notes.append(
-                    {
-                        "field": field,
-                        "kind": "uncovered",
-                        "explanation": f"no test of {TESTS_PLAN_ARTIFACT} that covers it is in "
-                        f"group(s) {', '.join(missing)} — it may pass them again",
-                    }
-                )
+                where = ""
+            else:
+                missing = [
+                    g for g in survivor.get("uncaught_groups") or [] if g not in covered[field]
+                ]
+                if not missing:
+                    continue
+                where = f" in group(s) {', '.join(missing)}"
+            notes.append(
+                {
+                    "field": field,
+                    "kind": "uncovered",
+                    "explanation": f"no test of {TESTS_DESIGN_FILENAME} covers it{where} "
+                    "(survivors[].covers) — it may survive the tests again",
+                }
+            )
         return artifacts, notes
 
     return postprocess
@@ -304,7 +288,7 @@ def run_step(
     problems_dir: Path = PROBLEMS_DIR,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> StepResult:
-    """Runs the step for `problem_id`: the plan with tests for the survivors. A plan
+    """Runs the step for `problem_id`: the design with tests for the survivors. A design
     that doesn't parse or doesn't keep the current one isn't written: the response goes
     to conflicts and stays for `llm apply`."""
     section, upstream = hash_inputs(problem_id, spec, upstream_artifacts)
@@ -313,36 +297,32 @@ def run_step(
         require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     )
     inputs = _inputs(problem_id, upstream_artifacts)
-    current_plan = parse_tests_plan(inputs["plan"])
+    limits = parse_design_limits(constraints_yaml)
+    current = parse_tests_design(inputs["design"], limits)
+    current_plan = build_tests_plan(current, limits, spec.problem_id)
     context = {
         "problem_id": spec.problem_id,
         **_build_context_sections(spec),
         "constraints_yaml": constraints_yaml,
-        "plan": inputs["plan"],
+        "design": inputs["design"],
         "main": inputs["main"],
         "survivors": inputs["survivors"],
         "time_limit_seconds": inputs["time_limit_seconds"],
-        "each_test_groups": each_test_targets(current_plan, constraints_yaml),
+        "each_test_groups": each_test_targets(current_plan, limits.groups or []),
     }
 
     def resolve_artifact_path(filename: str) -> Path:
-        if filename != TESTS_PLAN_ARTIFACT:
+        if filename != TESTS_DESIGN_FILENAME:
             raise ValueError(
-                f"Step '{STEP_NAME}' returns only {TESTS_PLAN_ARTIFACT}, got '{filename}'"
+                f"Step '{STEP_NAME}' returns only {TESTS_DESIGN_FILENAME}, got '{filename}'"
             )
         return primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
 
     def validate_artifacts(artifacts: dict[str, str]) -> None:
-        check_artifact_names(STEP_NAME, {TESTS_PLAN_ARTIFACT}, artifacts)
-        plan = parse_tests_plan(artifacts[TESTS_PLAN_ARTIFACT])
-        check_plan_extends(current_plan, plan)
-        try:
-            groups = parse_test_groups(constraints_yaml)
-        except TestGroupsError:
-            groups = None  # not this step's error
-        errors = each_test_errors(plan, groups)
-        if errors:
-            raise ValueError(f"{TESTS_PLAN_ARTIFACT}: " + "; ".join(errors))
+        check_artifact_names(STEP_NAME, {TESTS_DESIGN_FILENAME}, artifacts)
+        text = artifacts[TESTS_DESIGN_FILENAME]
+        check_design_extends(current, parse_tests_design(text, limits))
+        plan_from_design(text, constraints_yaml, spec.problem_id)
 
     return run_generative_step(
         step_name=STEP_NAME,
@@ -359,5 +339,5 @@ def run_step(
         problems_dir=problems_dir,
         templates_dir=templates_dir,
         extra_context_documents=extra_context_documents(spec, templates_dir=templates_dir),
-        postprocess_artifacts=_postprocess(spec, current_plan, inputs["survivors"]),
+        postprocess_artifacts=_postprocess(spec, current, inputs["survivors"], constraints_yaml),
     )

@@ -5,14 +5,13 @@ The `tests_plan` step asks the model for the design, not for the plan: the gener
 for each test idea, the commands as templates whose values are formulas over a test
 group's limits (`{n.max}`, `{n.lo}`, `{n.max / 2}`) and the groups it goes into. Picking
 the numbers of every group and checking them against its limits is what made one plan
-call heavy; here the orchestrator does it mechanically (`build_tests_plan`): a block per
-idea entry and group, every formula — a named constant of the plan (`n_max_g3`), so the
-script keeps referring to values by name. The plan's format and the steps after it
-(`generators_draft`, `test_script_draft`, `tests_survivors`) don't change.
+call heavy; here the orchestrator does it mechanically (`build_tests_plan`, the step
+`tests_plan_from_design`): a block per idea entry and group, every formula — a named
+constant of the plan (`n_max_g3`), so the script keeps referring to values by name.
 
-Blocks of the current plan for wrong solutions (`tests_survivors`: `covers` refers to a
-solution or to `known_wrong_approaches`) aren't part of the design: rebuilding the plan
-carries them over together with the generators and the named values they use.
+The tests for particular wrong solutions are in the design too, in a section of their own —
+`survivors`, written by `tests_survivors`: the plan is a function of the design and the
+limits, so it can be rebuilt at any time.
 """
 
 from __future__ import annotations
@@ -32,6 +31,7 @@ from orchestrator.steps.tests_plan import (
     _check_command,
     _check_params,
     _check_status,
+    block_groups,
     dump_plan_part,
     each_test_counts,
     parse_tests_plan,
@@ -41,7 +41,7 @@ from orchestrator.test_groups import EXAMPLES_GROUP, TestGroupsError, parse_test
 ALL_GROUPS = "all"
 _IDEA_ID_RE = re.compile(r"^(?:specific_test_ideas|own)\[\d+\]$")
 _COVERED_ID_RE = re.compile(r"^specific_test_ideas\[\d+\]$")
-# A block of the current plan made for a wrong solution (`tests_survivors`).
+# What the tests for a wrong solution cover (`survivors[].covers`).
 _WRONG_SOLUTION_COVERS_RE = re.compile(r"^(?:known_wrong_approaches\[\d+\]|solutions/.+)$")
 _FORMULA_RE = re.compile(r"\{([^{}]*)\}")
 _REF_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.(min|max|lo)\b")
@@ -49,9 +49,8 @@ _NAME_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _OPERATOR_NAMES = {"+": "plus", "-": "minus", "*": "times", "/": "div"}
 
 PLAN_HEADER = (
-    f"# Built by the orchestrator from {TESTS_DESIGN_FILENAME} (the tests_plan step): edit\n"
-    f"# {TESTS_DESIGN_FILENAME}, this file is rebuilt from it on the next run of the step.\n"
-    "# Blocks for wrong solutions (tests_survivors) are kept as they are.\n"
+    f"# Built by the orchestrator from {TESTS_DESIGN_FILENAME} (tests_plan_from_design): edit\n"
+    f"# {TESTS_DESIGN_FILENAME}, this file is rebuilt from it when it changes.\n"
 )
 
 
@@ -88,7 +87,8 @@ def parse_limits(constraints_yaml: str) -> _Limits:
 def parse_tests_design(text: str, limits: _Limits) -> dict[str, Any]:
     """Parses and checks `tests_design.yaml`: the generators (as in the plan), the
     named values, the ideas — known ids, groups of `constraints.yaml` (or none without
-    groups), entries of one idea on disjoint groups, commands of the design's generators
+    groups), entries of one idea on disjoint groups, the tests for wrong solutions
+    (`survivors`) — a non-empty `covers`, commands of the design's generators
     with their parameters only and with all of them, formulas over
     known variables. Returns the document as is;
     an error — `TestsDesignError`."""
@@ -124,26 +124,32 @@ def parse_tests_design(text: str, limits: _Limits) -> dict[str, Any]:
                 f"got {idea_id!r}"
             )
             idea_id = None
-        _check_status(idea.get("status"), where, errors)
-        if not isinstance(idea.get("what"), str) or not idea["what"].strip():
-            errors.append(f"{where}.what must be a non-empty string")
-        groups = _idea_groups(idea, limits, where, errors)
+        groups = _check_entry(idea, where, limits, params_by_generator, errors)
         if idea_id is not None and groups is not None:
             groups_by_id.setdefault(idea_id.strip(), []).append((index, set(groups)))
-        tests = idea.get("tests")
-        if not isinstance(tests, list) or not tests:
-            errors.append(f"{where}.tests must be a non-empty list")
+
+    survivors = design.get("survivors") or []
+    if not isinstance(survivors, list):
+        errors.append("'survivors' must be a list")
+        survivors = []
+    for index, entry in enumerate(survivors):
+        where = f"survivors[{index}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{where} must be a mapping")
             continue
-        for number, template in enumerate(tests):
-            _check_template(
-                template, f"{where}.tests[{number}]", limits, params_by_generator, errors
+        covers = entry.get("covers")
+        if (
+            not isinstance(covers, list)
+            or not covers
+            or not all(
+                isinstance(c, str) and _WRONG_SOLUTION_COVERS_RE.match(c.strip()) for c in covers
             )
-        repeat = idea.get("repeat")
-        if repeat is not None:
-            if not isinstance(repeat, str):
-                errors.append(f"{where}.repeat must be a string or null")
-            else:
-                _check_formulas(repeat, f"{where}.repeat", limits, errors)
+        ):
+            errors.append(
+                f"{where}.covers must be a non-empty list of solutions/<file name> or "
+                f"known_wrong_approaches[<number>], got {covers!r}"
+            )
+        _check_entry(entry, where, limits, params_by_generator, errors)
 
     for idea_id, entries in groups_by_id.items():
         for (first, first_groups), (second, second_groups) in _pairs(entries):
@@ -159,6 +165,34 @@ def parse_tests_design(text: str, limits: _Limits) -> dict[str, Any]:
     if errors:
         raise TestsDesignError(f"{TESTS_DESIGN_FILENAME}: " + "; ".join(errors))
     return design
+
+
+def _check_entry(
+    entry: dict[str, Any],
+    where: str,
+    limits: _Limits,
+    params_by_generator: dict[str, dict[str, str]],
+    errors: list[str],
+) -> list[str] | None:
+    """The fields an idea and a test for a wrong solution share; returns the entry's groups
+    (`_idea_groups`)."""
+    _check_status(entry.get("status"), where, errors)
+    if not isinstance(entry.get("what"), str) or not entry["what"].strip():
+        errors.append(f"{where}.what must be a non-empty string")
+    groups = _idea_groups(entry, limits, where, errors)
+    tests = entry.get("tests")
+    if not isinstance(tests, list) or not tests:
+        errors.append(f"{where}.tests must be a non-empty list")
+        tests = []
+    for number, template in enumerate(tests):
+        _check_template(template, f"{where}.tests[{number}]", limits, params_by_generator, errors)
+    repeat = entry.get("repeat")
+    if repeat is not None:
+        if not isinstance(repeat, str):
+            errors.append(f"{where}.repeat must be a string or null")
+        else:
+            _check_formulas(repeat, f"{where}.repeat", limits, errors)
+    return groups
 
 
 def _pairs(items: list[Any]) -> list[tuple[Any, Any]]:
@@ -293,12 +327,13 @@ def _parse_formula(formula: str, limits: _Limits) -> list[tuple[str, str]]:
 
 class _Constants:
     """The named values the formulas turn into, in the order of first use: one per name and
-    value — a name already taken by another value gets a suffix."""
+    value — a name already taken by another value gets a suffix. `own` — the design's named
+    values: one with the same name and value is used as is."""
 
-    def __init__(self, taken: set[str]) -> None:
+    def __init__(self, own: list[dict[str, Any]]) -> None:
         self.entries: list[dict[str, Any]] = []
-        self._names: dict[tuple[str, str], str] = {}
-        self._taken = set(taken)
+        self._names = {(entry["name"], str(entry.get("value"))): entry["name"] for entry in own}
+        self._taken = {entry["name"] for entry in own}
 
     def name_for(self, name: str, value: str, description: str) -> str:
         if name[:1].isdigit():
@@ -431,129 +466,212 @@ def _substitute(text: str, resolver: _Resolver, group: str | None) -> str:
     return _FORMULA_RE.sub(lambda match: resolver.resolve(match.group(1), group), text)
 
 
-def wrong_solution_blocks(
-    current_plan: dict[str, Any] | None,
-) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """The current plan's blocks for wrong solutions, with its generators and named values
-    (by name) — what rebuilding the plan keeps."""
-    if not current_plan:
-        return [], {}, {}
-    blocks = [
-        block
-        for block in current_plan.get("tests") or []
-        if isinstance(block, dict)
-        and any(
-            isinstance(item, str) and _WRONG_SOLUTION_COVERS_RE.match(item.strip())
-            for item in block.get("covers") or []
-        )
-    ]
-    generators = {
+def _by_name(entries: Any) -> dict[str, dict[str, Any]]:
+    return {
         entry["name"]: entry
-        for entry in current_plan.get("generators") or []
+        for entry in entries or []
         if isinstance(entry, dict) and isinstance(entry.get("name"), str)
     }
-    constants = {
-        entry["name"]: entry
-        for entry in current_plan.get("constants") or []
-        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
-    }
-    return blocks, generators, constants
 
 
-def _block_names(block: dict[str, Any]) -> set[str]:
-    texts = [*(block.get("commands") or []), str(block.get("repeat") or "")]
-    return {token for text in texts for token in _NAME_TOKEN_RE.findall(str(text))}
+def _covers(entry: dict[str, Any]) -> list[str]:
+    return [item.strip() for item in entry.get("covers") or [] if isinstance(item, str)]
 
 
-def _block_generators(block: dict[str, Any]) -> list[str]:
-    return [
-        segment.split()[0]
-        for command in block.get("commands") or []
-        for segment in str(command).split("|")
-        if segment.split()
-    ]
-
-
-def build_tests_plan(
-    design: dict[str, Any],
-    limits: _Limits,
-    problem_id: str,
-    current_plan: dict[str, Any] | None = None,
+def _add_survivors(
+    design: dict[str, Any], entries: list[dict[str, Any]], source: dict[str, Any]
 ) -> dict[str, Any]:
+    """The design with `entries` added to its `survivors`, together with the generators and the
+    named values of `source` (a design or a plan) they use and the design doesn't have."""
+    generators = list(design.get("generators") or [])
+    constants = list(design.get("constants") or [])
+    known_generators, known_constants = set(_by_name(generators)), set(_by_name(constants))
+    source_generators = _by_name(source.get("generators"))
+    source_constants = _by_name(source.get("constants"))
+
+    def add_constants(text: str) -> None:
+        for name in _NAME_TOKEN_RE.findall(text):
+            if name in known_constants or name not in source_constants:
+                continue
+            known_constants.add(name)
+            add_constants(str(source_constants[name].get("value", "")))
+            constants.append(source_constants[name])
+
+    for entry in entries:
+        for command in entry.get("tests") or []:
+            add_constants(str(command))
+            for segment in str(command).split("|"):
+                name = (segment.split() or [""])[0]
+                if name in source_generators and name not in known_generators:
+                    known_generators.add(name)
+                    generators.append(source_generators[name])
+        add_constants(str(entry.get("repeat") or ""))
+    result = {**design, "generators": generators}
+    if constants:
+        result["constants"] = constants
+    result["survivors"] = [*(design.get("survivors") or []), *entries]
+    return result
+
+
+def _load_mapping(text: str | None) -> dict[str, Any] | None:
+    try:
+        data = yaml.safe_load(text) if text else None
+    except yaml.YAMLError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def restore_survivors(text: str, current_text: str | None) -> tuple[str, list[str]]:
+    """The design `text` a model wrote anew, with the current design's tests for wrong
+    solutions it dropped (an entry covering a solution no entry of `text` covers), and what
+    these tests cover; `text` as is — nothing was dropped or it doesn't parse. Why: the tests
+    were added because the base tests don't catch these solutions, and `tests_survivors`
+    isn't called again for the same survivors."""
+    design, current = _load_mapping(text), _load_mapping(current_text)
+    if design is None or current is None:
+        return text, []
+    sections = (design.get("survivors") or [], current.get("survivors") or [])
+    if not all(isinstance(section, list) for section in sections):
+        return text, []
+    new, old = ([e for e in section if isinstance(e, dict)] for section in sections)
+    covered = {item for entry in new for item in _covers(entry)}
+    dropped = [entry for entry in old if not covered.issuperset(_covers(entry))]
+    if not dropped:
+        return text, []
+    restored = sorted({item for entry in dropped for item in _covers(entry)} - covered)
+    return dump_plan_part(_add_survivors(design, dropped, current)), restored
+
+
+def move_plan_survivors(
+    design_text: str, plan_text: str | None, constraints_yaml: str
+) -> str | None:
+    """For a problem prepared before the design had `survivors`: the design with the tests for
+    wrong solutions of its plan, `None` — there is nothing to move."""
+    design, plan = _load_mapping(design_text), _load_mapping(plan_text)
+    if design is None or plan is None or "survivors" in design:
+        return None
+    limits = parse_limits(constraints_yaml)
+    entries = []
+    for block in plan.get("tests") or []:
+        if not isinstance(block, dict) or not any(
+            _WRONG_SOLUTION_COVERS_RE.match(item) for item in _covers(block)
+        ):
+            continue
+        entry: dict[str, Any] = {
+            "covers": [c for c in _covers(block) if _WRONG_SOLUTION_COVERS_RE.match(c)],
+            "status": block.get("status") or "proposed",
+            "what": block.get("description") or "tests for a wrong solution",
+        }
+        if limits.groups is not None:
+            groups = [name for name in block_groups(block) if name in _group_names(limits)]
+            if not groups:
+                continue
+            entry["groups"] = groups
+        entry["tests"] = list(block.get("commands") or [])
+        entry["repeat"] = block.get("repeat")
+        if block.get("rationale"):
+            entry["rationale"] = block["rationale"]
+        entries.append(entry)
+    return dump_plan_part(_add_survivors(design, entries, plan)) if entries else None
+
+
+def check_design_extends(old: dict[str, Any], new: dict[str, Any]) -> None:
+    """`new` only adds to `old`: every generator, named value, idea and test for a wrong
+    solution of `old` is in `new` unchanged, the tests in the same order.
+    `TestsDesignError` — not so."""
+    errors: list[str] = []
+    for key, what in (("generators", "generator"), ("constants", "named value")):
+        new_entries = _by_name(new.get(key))
+        for name, entry in _by_name(old.get(key)).items():
+            if new_entries.get(name) != entry:
+                errors.append(f"{what} '{name}' is removed or changed")
+    if new.get("ideas") != old.get("ideas"):
+        errors.append("'ideas' are changed")
+    new_tests = list(new.get("survivors") or [])
+    position = 0
+    for index, entry in enumerate(old.get("survivors") or []):
+        try:
+            position = new_tests.index(entry, position) + 1
+        except ValueError:
+            errors.append(f"survivors[{index}] ({entry.get('what', '?')}) is removed or changed")
+    if errors:
+        raise TestsDesignError(
+            f"{TESTS_DESIGN_FILENAME} must keep the current design and only add to it: "
+            + "; ".join(errors)
+        )
+
+
+def keep_current_entries(current: dict[str, Any], text: str) -> str:
+    """The design `text` with every entry equal to one of the `current` design written exactly
+    as there: the model may reorder the keys of an entry it kept, and the next steps hash
+    entries as YAML text (`tests_plan.dump_plan_part`) — a kept generator must stay a cache
+    hit of `generators_draft`. `text` as is — nothing was reordered."""
+    design = yaml.safe_load(text)
+    reordered = False
+    for key in ("generators", "constants", "ideas", "survivors"):
+        kept = list(current.get(key) or [])
+        entries = [next((e for e in kept if e == entry), entry) for entry in design.get(key) or []]
+        if entries:
+            reordered |= dump_plan_part(entries) != dump_plan_part(design[key])
+            design[key] = entries
+    return dump_plan_part(design) if reordered else text
+
+
+def build_tests_plan(design: dict[str, Any], limits: _Limits, problem_id: str) -> dict[str, Any]:
     """The plan (`templates/tests_plan_format.yaml`) from a parsed design: the design's
     generators as they are, its named values and the constants of the formulas, a block per
-    idea entry and group — in the order of the groups, within a group — of the ideas; then
-    the current plan's blocks for wrong solutions, at the end of their group. A formula
-    that can't be computed for a group, or a group left without tests — `TestsDesignError`."""
+    entry and group — in the order of the groups, within a group — of the ideas, then of the
+    tests for wrong solutions. A formula that can't be computed for a group, or a group left
+    without tests — `TestsDesignError`."""
     own_constants = [dict(entry) for entry in design.get("constants") or []]
-    constants = _Constants({entry["name"] for entry in own_constants})
+    constants = _Constants(own_constants)
     resolver = _Resolver(limits, constants)
     group_order = _group_names(limits) if limits.groups is not None else [None]
 
     errors: list[str] = []
     by_group: dict[str | None, list[dict[str, Any]]] = {group: [] for group in group_order}
-    for index, idea in enumerate(design["ideas"]):
-        groups = _idea_groups(idea, limits, f"ideas[{index}]", errors) or [None]
-        for group in groups:
-            try:
-                by_group[group].append(_block(idea, group, resolver))
-            except TestsDesignError as exc:
-                where = f"ideas[{index}]" + (f", group {group}" if group else "")
-                errors.append(f"{where}: {exc}")
-
-    kept, current_generators, current_constants = wrong_solution_blocks(current_plan)
-    generators = [dict(entry) for entry in design["generators"]]
-    generator_names = {entry["name"] for entry in generators}
-    for block in kept:
-        group = block.get("group")
-        first = str(group[0] if isinstance(group, list) and group else group or "")
-        by_group[first if first in by_group else group_order[-1]].append(block)
-        for name in _block_generators(block):
-            if name not in generator_names and name in current_generators:
-                generators.append(current_generators[name])
-                generator_names.add(name)
+    for key in ("ideas", "survivors"):
+        for index, entry in enumerate(design.get(key) or []):
+            where = f"{key}[{index}]"
+            for group in _idea_groups(entry, limits, where, errors) or [None]:
+                try:
+                    by_group[group].append(_block(entry, group, resolver))
+                except TestsDesignError as exc:
+                    errors.append(f"{where}" + (f", group {group}" if group else "") + f": {exc}")
 
     empty = [group for group, blocks in by_group.items() if group is not None and not blocks]
     if empty:
         errors.append(f"test group(s) {empty} get no tests — every group needs some")
-    errors += _each_test_count_errors(by_group, kept, limits)
+    errors += _each_test_count_errors(by_group, _survivor_counts(design, limits), limits)
     if errors:
         raise TestsDesignError(f"{TESTS_DESIGN_FILENAME}: " + "; ".join(errors))
 
-    all_constants = [*own_constants, *constants.entries]
-    known = {entry["name"] for entry in all_constants}
-    wanted = set().union(*(_block_names(block) for block in kept)) if kept else set()
-    while True:
-        added = [
-            current_constants[name] for name in sorted(wanted - known) if name in current_constants
-        ]
-        if not added:
-            break
-        for entry in added:
-            all_constants.append(entry)
-            known.add(entry["name"])
-            wanted |= set(_NAME_TOKEN_RE.findall(str(entry.get("value", ""))))
-
     return {
         "problem_id": problem_id,
-        "generators": generators,
-        "constants": all_constants,
+        "generators": [dict(entry) for entry in design["generators"]],
+        "constants": [*own_constants, *constants.entries],
         "tests": [block for group in group_order for block in by_group[group]],
     }
 
 
-def kept_each_test_counts(
-    limits: _Limits, current_plan: dict[str, Any] | None
-) -> dict[str, int | None]:
-    """The `each_test` groups -> how many tests the current plan's blocks for wrong
-    solutions (kept when the plan is rebuilt) put into each."""
-    return each_test_counts(wrong_solution_blocks(current_plan)[0], limits.groups)
+def _survivor_counts(design: dict[str, Any] | None, limits: _Limits) -> dict[str, int | None]:
+    """The `each_test` groups -> how many tests for wrong solutions the design has in each."""
+    blocks = [
+        {
+            "group": _idea_groups(entry, limits, "", []) or [],
+            "commands": entry.get("tests"),
+            "repeat": entry.get("repeat"),
+        }
+        for entry in (design or {}).get("survivors") or []
+        if isinstance(entry, dict)
+    ]
+    return each_test_counts(blocks, limits.groups)
 
 
-def each_test_targets(limits: _Limits, current_plan: dict[str, Any] | None) -> list[dict[str, Any]]:
+def each_test_targets(limits: _Limits, design: dict[str, Any] | None) -> list[dict[str, Any]]:
     """For the prompt: each `each_test` group with its points, the numbers of tests it may
-    have and the tests kept for wrong solutions in it."""
-    kept = kept_each_test_counts(limits, current_plan)
+    have and the tests for wrong solutions the current design has in it."""
+    kept = _survivor_counts(design, limits)
     return [
         {
             "name": group.name,
@@ -568,13 +686,12 @@ def each_test_targets(limits: _Limits, current_plan: dict[str, Any] | None) -> l
 
 def _each_test_count_errors(
     by_group: dict[str | None, list[dict[str, Any]]],
-    kept: list[dict[str, Any]],
+    kept_counts: dict[str, int | None],
     limits: _Limits,
 ) -> list[str]:
-    """An `each_test` group's tests (the design's and the kept ones) must divide its points."""
+    """An `each_test` group's tests (of the ideas and for wrong solutions) must divide its points."""
     from orchestrator.test_groups import each_test_count_error
 
-    kept_counts = each_test_counts(kept, limits.groups)
     totals = each_test_counts([b for blocks in by_group.values() for b in blocks], limits.groups)
     errors = []
     for group in limits.groups or []:
@@ -586,7 +703,7 @@ def _each_test_count_errors(
             from_kept = kept_counts.get(group.name) or 0
             if from_kept:
                 error += (
-                    f" ({total - from_kept} from the design, {from_kept} kept for wrong "
+                    f" ({total - from_kept} from the ideas, {from_kept} for wrong "
                     "solutions — count them too)"
                 )
             errors.append(error)
@@ -594,12 +711,12 @@ def _each_test_count_errors(
 
 
 def _block(idea: dict[str, Any], group: str | None, resolver: _Resolver) -> dict[str, Any]:
-    idea_id = idea["id"].strip()
+    idea_id = str(idea.get("id") or "").strip()
     block: dict[str, Any] = {"description": idea["what"].strip()}
     if group is not None:
         block["group"] = group
     block["status"] = idea["status"]
-    block["covers"] = [idea_id] if _COVERED_ID_RE.match(idea_id) else []
+    block["covers"] = _covers(idea) or ([idea_id] if _COVERED_ID_RE.match(idea_id) else [])
     block["commands"] = [_substitute(command, resolver, group) for command in idea["tests"]]
     repeat = idea.get("repeat")
     block["repeat"] = _substitute(repeat, resolver, group) if repeat else None
@@ -612,25 +729,12 @@ def render_tests_plan(plan: dict[str, Any]) -> str:
     return PLAN_HEADER + "\n" + dump_plan_part(plan)
 
 
-def plan_from_design(
-    design_text: str,
-    constraints_yaml: str,
-    problem_id: str,
-    current_plan_text: str | None = None,
-) -> str:
+def plan_from_design(design_text: str, constraints_yaml: str, problem_id: str) -> str:
     """`tests_plan.yaml` from the text of the design: parsed, checked, built
-    (`build_tests_plan`) and checked as a plan (`parse_tests_plan`). The current plan —
-    for its blocks for wrong solutions; one that doesn't parse as YAML is ignored."""
+    (`build_tests_plan`) and checked as a plan (`parse_tests_plan`)."""
     limits = parse_limits(constraints_yaml)
     design = parse_tests_design(design_text, limits)
-    current_plan = None
-    if current_plan_text:
-        try:
-            loaded = yaml.safe_load(current_plan_text)
-        except yaml.YAMLError:
-            loaded = None
-        current_plan = loaded if isinstance(loaded, dict) else None
-    text = render_tests_plan(build_tests_plan(design, limits, problem_id, current_plan))
+    text = render_tests_plan(build_tests_plan(design, limits, problem_id))
     try:
         parse_tests_plan(text)
     except TestsPlanError as exc:
