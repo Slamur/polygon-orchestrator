@@ -179,6 +179,7 @@ the user can see it) in the same PR.
 │   │   author_constraints.py,
 │   │   scoring_table.py
 │   ├── steps/                       # generative steps (+ the mechanical constraints_from_spec, limits_from_constraints,
+│   │                                # tests_plan_from_design,
 │   │                                # scoring_table), base.py — shared
 │   ├── pipeline.py, cache.py, llm_report.py
 │   ├── model_router.py              # model classes and effort, vendor-independent

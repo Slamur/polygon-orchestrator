@@ -50,7 +50,7 @@ script_style: {{ generation.script_style }} (`groups` — tests by groups, `flat
 Every test of such a group is worth the same whole number of points, so the number of its
 tests must divide its points.
 {% for g in each_test_groups %}
-- group {{ g.name }}: {{ g.points }} points; the number of its tests may be {{ g.allowed | join(", ") }}{% if g.kept %} — counting the {{ g.kept }} test(s) the plan keeps in it for wrong solutions, so your design gives it that many fewer{% endif %}
+- group {{ g.name }}: {{ g.points }} points; the number of its tests may be {{ g.allowed | join(", ") }}{% if g.kept %} — counting the {{ g.kept }} test(s) the current design has in it for wrong solutions (`survivors`), so your ideas give it that many fewer{% endif %}
 {% endfor %}
 {% endif %}
 {% if tests_run %}

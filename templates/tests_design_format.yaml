@@ -1,6 +1,7 @@
-# The format of tests_design.yaml — the result of the tests_plan step. The orchestrator builds
-# the test plan tests_plan.yaml from it: the generators as they are, and for each idea entry
-# and each of its test groups — a block of the test-script with the formulas computed for
+# The format of tests_design.yaml — the result of the tests_plan step, to which tests_survivors
+# adds the section survivors. The orchestrator builds the test plan tests_plan.yaml from it
+# (tests_plan_from_design): the generators as they are, and for each entry of ideas and
+# survivors and each of its test groups — a block of the test-script with the formulas computed for
 # that group (every formula becomes a named value of the plan). From the plan the next steps
 # write the generators and the test-script; they don't see the problem's spec, so everything
 # needed for the implementation must be here. The top-level structure is mandatory; the
@@ -61,6 +62,20 @@ ideas:                          # the tests, in generation order within each gro
                                 # tests must be known and divide its points
     rationale: |                # only with status: proposed | suggestion
       <why such tests, parameters and groups>
+
+survivors:                      # [optional] only from the tests_survivors step: tests for wrong solutions
+                                # that the tests of ideas don't catch; in the plan — at the end
+                                # of each group
+  - covers:                     # which wrong solutions the tests catch, a line per item
+      - "<solutions/<file name>>"
+    status: <confirmed | proposed>
+    what: "<what the tests check — the description line in the script>"
+    groups: <all | ["<group name>", ...]>   # as in ideas
+    tests:                      # as in ideas
+      - "<gen_x -n={n.max} -k=2>"
+    repeat: "<as in ideas | null>"
+    rationale: |
+      <which solution it catches and why it fails on these tests>
 
 # Formulas — integer arithmetic (+ - * / and brackets) over numbers and the limits of the
 # variables of constraints.yaml, computed for each group of the entry:

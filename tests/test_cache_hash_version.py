@@ -33,6 +33,7 @@ PINNED_INPUT_HASHES: dict[str, str] = {
     "limits_from_constraints": "3f2d6100ae16929e5acd1f0aaae8f9bd292ea505c9937a0442bcfd3d926542ec",
     "validator_tests": "12faed001ececd2f0356d6bb8651e36099097337a5d6f8cc40ee20ec4bf847df",
     "tests_plan": "0968244ef43fa18a5b8cb11a0083d6cfcd4d3e25e79ac04ee368c0a47df5290b",
+    "tests_plan_from_design": "e19a3f9745ed373f0878d8824294967191026ba2012781d70804ef7e8c199f80",
     "generators_draft": "f2f95752330050c7e036ce7fa74577e97022f88da36c4b3273bbcef8510d0f79",
     "test_script_draft": "9cb814778e9bf7b6afe5a8b1c8aea2e64333e6e221f85711e08a447aae7bc473",
     "scoring_table": "f2326d0d3f8120a0b8caeb900fdf6390ad607305fdfd49284f909a0041380990",
@@ -51,6 +52,7 @@ PINNED_INPUT_HASHES: dict[str, str] = {
     "limits_from_constraints (interactive)": "3f2d6100ae16929e5acd1f0aaae8f9bd292ea505c9937a0442bcfd3d926542ec",
     "validator_tests (interactive)": "12faed001ececd2f0356d6bb8651e36099097337a5d6f8cc40ee20ec4bf847df",
     "tests_plan (interactive)": "0968244ef43fa18a5b8cb11a0083d6cfcd4d3e25e79ac04ee368c0a47df5290b",
+    "tests_plan_from_design (interactive)": "e19a3f9745ed373f0878d8824294967191026ba2012781d70804ef7e8c199f80",
     "generators_draft (interactive)": "f2f95752330050c7e036ce7fa74577e97022f88da36c4b3273bbcef8510d0f79",
     "test_script_draft (interactive)": "9cb814778e9bf7b6afe5a8b1c8aea2e64333e6e221f85711e08a447aae7bc473",
     "scoring_table (interactive)": "f2326d0d3f8120a0b8caeb900fdf6390ad607305fdfd49284f909a0041380990",
@@ -96,6 +98,9 @@ def _write_pinned_problem(problems_dir, *, interactive):
     files = {
         "authoring/spec.yaml": spec,
         "authoring/constraints.yaml": _PINNED_CONSTRAINTS,
+        "authoring/tests_design.yaml": (FIXTURES_DIR / "tests-design.yaml").read_text(
+            encoding="utf-8"
+        ),
         "authoring/tests_plan.yaml": (FIXTURES_DIR / "tests-plan.yaml").read_text(encoding="utf-8"),
         "authoring/scoring.yaml": 'constraints:\n  "1": "$N \\\\le 10$"\n  "2": null\n',
         "authoring/draft-tutorial.md": "Run Dijkstra.\n",

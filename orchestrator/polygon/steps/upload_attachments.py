@@ -10,8 +10,7 @@ Polygon — by file name, without the directory:
   versions of `polygon pull` assembled from only TL/ML (`PULLED_CONSTRAINTS_HEADER`)
   isn't the result of `constraints_pick` and isn't uploaded;
 - `tests_design.yaml` — the test design the `tests_plan` model wrote;
-- `tests_plan.yaml` — the test plan (the `tests_plan` step, possibly with the author's
-  edits) from which the generators and the test-script were written;
+- `tests_plan.yaml` — the test plan built from it (`tests_plan_from_design`), from which the generators and the test-script were written;
 - `scoring.yaml` — the constraints cells of the statement's subtasks table;
 - `draft<extension>` — a copy of the author's draft from which
   `init --draft` wrote the spec;

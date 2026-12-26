@@ -11,13 +11,13 @@ from orchestrator.model_router import ModelResponse
 from orchestrator.spec import load_spec
 from orchestrator.steps import solutions_check, tests_survivors
 from orchestrator.steps.solutions import GATES
-from orchestrator.steps.tests_plan import TestsPlanError, check_plan_extends
+from orchestrator.steps.tests_design import TestsDesignError, check_design_extends
 
 REPO_ROOT = Path(__file__).parent.parent
 PROMPTS_DIR = REPO_ROOT / "prompts"
 TEMPLATES_DIR = REPO_ROOT / "templates"
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
-PLAN_YAML = (FIXTURES_DIR / "tests-plan.yaml").read_text(encoding="utf-8")
+DESIGN_YAML = (FIXTURES_DIR / "tests-design.yaml").read_text(encoding="utf-8")
 PROBLEM_ID = "example-problem"
 CONSTRAINTS = {"constraints.yaml": "n_max: 100000\n"}
 
@@ -37,53 +37,53 @@ def problem_dir(tmp_path):
     (directory / "solutions" / MAIN).write_text("int main() { /* main */ }\n", encoding="utf-8")
     (directory / "solutions" / WRONG).write_text("int main() { /* off */ }\n", encoding="utf-8")
     (directory / "authoring").mkdir()
-    (directory / "authoring" / "tests_plan.yaml").write_text(PLAN_YAML, encoding="utf-8")
+    (directory / "authoring" / "tests_design.yaml").write_text(DESIGN_YAML, encoding="utf-8")
     (directory / "limits.yaml").write_text(
         "time_limit_seconds: 2\nmemory_limit_mb: 256\n", encoding="utf-8"
     )
     return directory
 
 
-def _plan() -> dict:
-    return yaml.safe_load(PLAN_YAML)
+def _design() -> dict:
+    return yaml.safe_load(DESIGN_YAML)
 
 
-def _extended_plan() -> dict:
-    plan = _plan()
-    plan["tests"].append(
-        {
-            "description": "The right bound",
-            "status": "proposed",
-            "rationale": "the off-by-one solution misses the last element",
-            "covers": [f"solutions/{WRONG}"],
-            "commands": ["gen_rand -n=1"],
-            "repeat": None,
-        }
-    )
-    return plan
+def _survivor_test(tests=("gen_rand -n=1",), **extra) -> dict:
+    return {
+        "covers": [f"solutions/{WRONG}"],
+        "status": "proposed",
+        "what": "The right bound",
+        "rationale": "the off-by-one solution misses the last element",
+        "tests": list(tests),
+        "repeat": None,
+    } | extra
 
 
-# --- check_plan_extends -----------------------------------------------------------
+def _extended_design() -> dict:
+    return {**_design(), "survivors": [_survivor_test()]}
 
 
-def test_extending_the_plan_is_accepted():
-    check_plan_extends(_plan(), _extended_plan())
+# --- check_design_extends -----------------------------------------------------------
+
+
+def test_extending_the_design_is_accepted():
+    check_design_extends(_design(), _extended_design())
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        lambda plan: plan["tests"].pop(0),
-        lambda plan: plan["tests"][0]["commands"].append("gen_rand -n=2"),
+        lambda plan: plan["ideas"].pop(0),
+        lambda plan: plan["ideas"][0]["tests"].append("gen_rand -n=2"),
         lambda plan: plan["generators"][0].update(algorithm="another"),
         lambda plan: plan["constants"].clear(),
     ],
 )
-def test_changing_the_current_plan_is_rejected(change):
-    new = copy.deepcopy(_extended_plan())
+def test_changing_the_current_design_is_rejected(change):
+    new = copy.deepcopy(_extended_design())
     change(new)
-    with pytest.raises(TestsPlanError, match="keep the current plan"):
-        check_plan_extends(_plan(), new)
+    with pytest.raises(TestsDesignError, match="keep the current design"):
+        check_design_extends(_design(), new)
 
 
 # --- survivors ----------------------------------------------------------------
@@ -157,7 +157,7 @@ def test_borderline_solution_is_a_marked_survivor(
         return
     _, upstream = tests_survivors.hash_inputs(PROBLEM_ID, spec, _upstream(spec, problem_dir))
     assert upstream["survivors"][0]["borderline"] is True
-    _, mock_call = _run(spec, problem_dir, _plan())
+    _, mock_call = _run(spec, problem_dir, _design())
     assert "borderline: it exceeds the TL only slightly" in mock_call.call_args.args[2]
 
 
@@ -171,18 +171,20 @@ def test_survivors_are_outdated_when_their_solution_changes(spec, problem_dir, m
     assert tests_survivors.survivors(PROBLEM_ID, spec, problems_dir=problem_dir.parent) == []
 
 
-def _upstream(spec, problem_dir):
+def _upstream(spec, problem_dir, constraints=CONSTRAINTS):
     inputs = tests_survivors.load_inputs(PROBLEM_ID, spec, problems_dir=problem_dir.parent)
-    return {**CONSTRAINTS, tests_survivors.INPUTS_KEY: inputs}
+    return {**constraints, tests_survivors.INPUTS_KEY: inputs}
 
 
-def _run(spec, problem_dir, plan):
-    response = ModelResponse(status="proposed", artifacts={"tests_plan.yaml": yaml.safe_dump(plan)})
+def _run(spec, problem_dir, plan, constraints=CONSTRAINTS):
+    response = ModelResponse(
+        status="proposed", artifacts={"tests_design.yaml": yaml.safe_dump(plan)}
+    )
     with patch("orchestrator.model_router.call_model", return_value=response) as mock_call:
         result = tests_survivors.run_step(
             PROBLEM_ID,
             spec,
-            _upstream(spec, problem_dir),
+            _upstream(spec, problem_dir, constraints),
             prompts_dir=PROMPTS_DIR,
             problems_dir=problem_dir.parent,
             templates_dir=TEMPLATES_DIR,
@@ -190,13 +192,13 @@ def _run(spec, problem_dir, plan):
     return result, mock_call
 
 
-def test_extends_the_plan_with_tests_for_the_survivors(spec, problem_dir, monkeypatch):
+def test_extends_the_design_with_tests_for_the_survivors(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
 
-    result, mock_call = _run(spec, problem_dir, _extended_plan())
+    result, mock_call = _run(spec, problem_dir, _extended_design())
 
-    written = yaml.safe_load((problem_dir / "authoring" / "tests_plan.yaml").read_text())
-    assert written["tests"][-1]["covers"] == [f"solutions/{WRONG}"]
+    written = yaml.safe_load((problem_dir / "authoring" / "tests_design.yaml").read_text())
+    assert written["survivors"][-1]["covers"] == [f"solutions/{WRONG}"]
     assert not [n for n in result.notes if n["kind"] == "uncovered"]
     prompt = mock_call.call_args.args[2]
     assert "/* off */" in prompt and "/* main */" in prompt
@@ -205,31 +207,31 @@ def test_extends_the_plan_with_tests_for_the_survivors(spec, problem_dir, monkey
     assert "The problem's TL (limits.yaml): 2.0s." in prompt
 
 
-def test_plan_that_drops_current_tests_is_not_written(spec, problem_dir, monkeypatch):
+def test_design_that_drops_current_tests_is_not_written(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
-    plan = _extended_plan()
-    plan["tests"].pop(0)
+    plan = _extended_design()
+    plan["constants"].clear()
 
     result, _ = _run(spec, problem_dir, plan)
 
-    assert "keep the current plan" in result.not_applied_reason
-    assert (problem_dir / "authoring" / "tests_plan.yaml").read_text() == PLAN_YAML
+    assert "keep the current design" in result.not_applied_reason
+    assert (problem_dir / "authoring" / "tests_design.yaml").read_text() == DESIGN_YAML
 
 
 def test_survivor_without_a_test_gets_an_uncovered_note(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
 
-    result, _ = _run(spec, problem_dir, _plan())
+    result, _ = _run(spec, problem_dir, _design())
 
     assert [n["field"] for n in result.notes if n["kind"] == "uncovered"] == [f"solutions/{WRONG}"]
 
 
-def test_hash_ignores_the_plan_and_the_times(spec, problem_dir, monkeypatch):
+def test_hash_ignores_the_design_and_the_times(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
     before = tests_survivors.compute_input_hash(PROBLEM_ID, spec, _upstream(spec, problem_dir))
 
-    (problem_dir / "authoring" / "tests_plan.yaml").write_text(
-        yaml.safe_dump(_extended_plan()), encoding="utf-8"
+    (problem_dir / "authoring" / "tests_design.yaml").write_text(
+        yaml.safe_dump(_extended_design()), encoding="utf-8"
     )
     upstream = _upstream(spec, problem_dir)
     upstream[tests_survivors.INPUTS_KEY]["survivors"][0]["max_seconds"] = 9.0
@@ -240,10 +242,27 @@ def test_hash_ignores_the_plan_and_the_times(spec, problem_dir, monkeypatch):
 # --- groups the spec item says the solution fails, but it passes ---------------------
 
 
-def _plan_with_groups(*groups: str) -> dict:
-    plan = _extended_plan()
-    plan["tests"][-1]["group"] = list(groups)
-    return plan
+GROUPS_CONSTRAINTS = {
+    "constraints.yaml": "test_groups:\n"
+    + "".join(f'  - name: "{n}"\n    points: {p}\n' for n, p in ((1, 40), (2, 30), (3, 30)))
+}
+
+
+def _design_with_groups(*groups: str) -> dict:
+    design = _grouped_design()
+    return {**design, "survivors": [_survivor_test(groups=list(groups))]}
+
+
+def _grouped_design() -> dict:
+    design = _design()
+    design["ideas"][0]["groups"] = "all"
+    return design
+
+
+def _run_grouped(spec, problem_dir, *groups):
+    path = problem_dir / "authoring" / "tests_design.yaml"
+    path.write_text(yaml.safe_dump(_grouped_design(), sort_keys=False), encoding="utf-8")
+    return _run(spec, problem_dir, _design_with_groups(*groups), GROUPS_CONSTRAINTS)
 
 
 def test_caught_solution_that_passes_a_named_group_is_a_survivor(spec, problem_dir, monkeypatch):
@@ -254,7 +273,7 @@ def test_caught_solution_that_passes_a_named_group_is_a_survivor(spec, problem_d
     [survivor] = tests_survivors.survivors(PROBLEM_ID, spec, problems_dir=problem_dir.parent)
     assert (survivor["name"], survivor["uncaught_groups"]) == (WRONG, ["3"])
 
-    result, mock_call = _run(spec, problem_dir, _plan_with_groups("3"))
+    result, mock_call = _run_grouped(spec, problem_dir, "3")
 
     assert not [n for n in result.notes if n["kind"] == "uncovered"]
     prompt = mock_call.call_args.args[2]
@@ -267,7 +286,7 @@ def test_caught_solution_that_passes_a_named_group_is_a_survivor(spec, problem_d
 def test_test_outside_the_uncaught_group_gets_an_uncovered_note(spec, problem_dir, monkeypatch):
     _run_gates(spec, problem_dir, monkeypatch, caught=True, uncaught_groups=["2", "3"])
 
-    result, _ = _run(spec, problem_dir, _plan_with_groups("3"))
+    result, _ = _run_grouped(spec, problem_dir, "3")
 
     [note] = [n for n in result.notes if n["kind"] == "uncovered"]
     assert note["field"] == f"solutions/{WRONG}"
@@ -294,31 +313,21 @@ EACH_TEST_CONSTRAINTS = (
 
 
 def _run_with_each_test_group(spec, problem_dir, monkeypatch, new_commands: list[str]):
-    current = _plan()
-    current["tests"][0]["group"] = "1"
-    (problem_dir / "authoring" / "tests_plan.yaml").write_text(
+    current = _grouped_design()
+    (problem_dir / "authoring" / "tests_design.yaml").write_text(
         yaml.safe_dump(current, sort_keys=False), encoding="utf-8"
     )
     _run_gates(spec, problem_dir, monkeypatch, caught=False)
-    plan = copy.deepcopy(current)
-    plan["tests"].append(
-        {
-            "description": "The right bound",
-            "group": "1",
-            "status": "proposed",
-            "rationale": "the off-by-one solution misses the last element",
-            "covers": [f"solutions/{WRONG}"],
-            "commands": new_commands,
-            "repeat": None,
-        }
-    )
+    plan = {**current, "survivors": [_survivor_test(new_commands, groups=["1"])]}
     upstream = {
         "constraints.yaml": EACH_TEST_CONSTRAINTS,
         tests_survivors.INPUTS_KEY: tests_survivors.load_inputs(
             PROBLEM_ID, spec, problems_dir=problem_dir.parent
         ),
     }
-    response = ModelResponse(status="proposed", artifacts={"tests_plan.yaml": yaml.safe_dump(plan)})
+    response = ModelResponse(
+        status="proposed", artifacts={"tests_design.yaml": yaml.safe_dump(plan)}
+    )
     with patch("orchestrator.model_router.call_model", return_value=response) as mock_call:
         result = tests_survivors.run_step(
             PROBLEM_ID,

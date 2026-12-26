@@ -17,19 +17,21 @@ paths:
   - "templates/tests_plan_format.yaml"
   - "templates/tests_design_format.yaml"
   - "orchestrator/steps/tests_design.py"
+  - "orchestrator/steps/tests_plan_from_design.py"
   - "tests/test_tests_design.py"
   - "orchestrator/step_order.py"
   - "docs/PROMPTS.md"
   - "tests/test_prompts_doc_sync.py"
 ---
 
-# Role of each generative step, item 3: `tests_plan`, `generators_draft`, `test_script_draft`, `tests_survivors`
+# Role of each generative step, item 3: `tests_plan`, `tests_plan_from_design`, `generators_draft`, `test_script_draft`, `tests_survivors`
 
 Common to all steps (revision mode, conflicts, cache, escalation,
 suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
 `.claude/rules/models.md`, `llm` commands — in `.claude/rules/llm-commands.md`.
 
-3. **Test preparation** — three steps: the substantive part separate from
+3. **Test preparation** — the design, the plan built from it mechanically, then the generators
+   and the script: the substantive part separate from
    the voluminous one, so that no model call does both at once.
    - **`tests_plan`** — input: the spec's `generation` section + the input format from
      `statement_draft` (`formal_input_sketch`, `indexing` —
@@ -37,7 +39,7 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      duplicate the input format description) + the fixed
      limits from step 2 without TL/ML + (if the `solutions` section is set in the spec)
      `solutions.algorithm_hint`. Context: `legend_sketch`, the examples' input.
-     The model's output: the test design `authoring/tests_design.yaml` in the
+     Output: the test design `authoring/tests_design.yaml` in the
      `templates/tests_design_format.yaml` format — generators (name, parameters with
      types, what they read and print, the algorithm) and ideas: for each spec item
      (`id: specific_test_ideas[i]`) or the model's own idea (`own[k]`) — command
@@ -47,22 +49,13 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      limits of `constraints.yaml` — `{n.max}`, `{n.min}`, `{n.lo}` (one more than the
      largest `n` of the groups the group depends on, transitively) and integer
      arithmetic over them. Why: picking every group's numbers and checking them against
-     its limits made one plan call heavy; this part is mechanical.
-     From the design the orchestrator builds the test plan `authoring/tests_plan.yaml`
-     (`tests_design.plan_from_design`, the `derive_artifacts` of
-     `run_generative_step`) in the `templates/tests_plan_format.yaml` format: the
-     design's generators as they are; a block per idea entry and group, in the order of
-     the groups, within a group — of the ideas (`covers` — the idea's id for the spec's
-     items); every formula — a named value of the plan (`n_max_g3`, `n_lo_g2`,
-     `n_max_div_2`; a group's bound equal to the problem's one — the problem's name
-     `n_max`), so the script keeps referring to values by name. The blocks of the current
-     plan for wrong solutions (`covers` — `solutions/<name>` or
-     `known_wrong_approaches[i]`) are carried over with the generators and named values
-     they use, at the end of their group. The plan is rebuilt on every run of the step
-     (also when the model returns the design unchanged — e.g. the group limits changed),
-     so the author edits the design, not the plan. The plan is self-contained:
-     the next two steps don't see the spec. The commands don't carry `-group`, the
-     script adds it. Before writing, the design and the plan are checked
+     its limits made one plan call heavy; this part is mechanical (the next step).
+     The design's section `survivors` — the tests for wrong solutions — is written by
+     `tests_survivors` (below): a revision may fix its entries, but an entry whose solutions
+     no entry of the response covers is put back from the current design, also with `--fresh`
+     (`tests_design.restore_survivors`, a `restored` note). Why: the base tests don't catch
+     these solutions, and `tests_survivors` isn't called again for the same survivors.
+     Before writing, the design and the plan it gives are checked
      (`parse_tests_design`, `parse_tests_plan`): commands call only the generators,
      only with their parameters and with all of them (the generators
      read every parameter with `opt<T>`, testlib fails on a missing one; there is no
@@ -71,16 +64,14 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      group (`{n.lo}` of a group whose dependencies already take `n` up to its max — an
      error), groups exist (not `0`), entries of one idea take disjoint groups, every group
      gets tests, an `each_test` group (`points_policy`) gets a number of tests dividing its
-     points — counting the kept blocks for wrong solutions; a group with a loop
+     points — counting `survivors`; a group with a loop
      (`repeat`) isn't counted here, its count is checked once the script is expanded
      (`test_script_draft`, `run_tests`) — anything wrong — the response is a conflict. Why: every
      test of an `each_test` group is worth the same whole number of points, and fitting the
      count is what the model gets wrong — so the request lists the allowed numbers of tests
      of each such group (`tests_design.each_test_targets`) and the check says which
-     numbers fit. The orchestrator reports
-     with `uncovered` notes the `specific_test_ideas` items not covered by any block, and
-     generators without tests. The design is the
-     base one: the author's generators (`generator_ideas`, `status: confirmed`),
+     numbers fit. The ideas are the
+     base tests: the author's generators (`generator_ideas`, `status: confirmed`),
      the author's concrete tests (`specific_test_ideas`; a generator the author didn't
      describe — `status: proposed`) and, beyond what the author ordered, the model's own
      edge cases of the input (from the legend and `algorithm_hint`, `status:
@@ -89,9 +80,28 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      designed here: the solutions are run on the base tests first, and a test of its own
      is added only for a wrong solution the base tests don't catch (`tests_survivors`
      below). So `known_wrong_approaches` isn't part of the step's input — editing it
-     doesn't invalidate the plan; blocks whose `covers` refer to
-     `known_wrong_approaches[i]` or to a solution (`solutions/<name>`) are carried over
-     when the plan is rebuilt (see above) and aren't reconciled with the spec.
+     doesn't invalidate the plan; what `survivors` cover isn't reconciled with the spec.
+   - **`tests_plan_from_design`** (`orchestrator/steps/tests_plan_from_design.py`) — a
+     mechanical step: the test plan `authoring/tests_plan.yaml` from the design
+     (`tests_design.plan_from_design`) in the `templates/tests_plan_format.yaml` format. Input:
+     the design by its values (without comments) + `constraints.yaml` without TL/ML + the
+     number of the spec's `specific_test_ideas` (for the notes). So any edit of the design — by
+     the author too — rebuilds the plan without the model; the author edits the design, not the
+     plan (the previous version of a rewritten plan — in `.llm_backup/`). In the plan: the
+     design's generators as they are; a block per entry and group, in the order of
+     the groups, within a group — of the ideas (`covers` — the idea's id for the spec's
+     items), then of `survivors` (`covers` — as in the entry); every formula — a named value of the plan (`n_max_g3`, `n_lo_g2`,
+     `n_max_div_2`; a group's bound equal to the problem's one — the problem's name
+     `n_max`), so the script keeps referring to values by name. The plan is self-contained:
+     the next two steps don't see the spec. The commands don't carry `-group`, the
+     script adds it. The orchestrator reports
+     with `uncovered` notes the `specific_test_ideas` items not covered by any block, and
+     generators without tests. A design that
+     doesn't parse or doesn't fit the limits — an error of the step, the plan stays.
+     Older problems: a plan without a design is kept as is (the step is skipped, `tests_plan`
+     isn't rerun just to have a design); the blocks for wrong solutions of a plan made before
+     the design had `survivors` are moved there on the step's first run
+     (`tests_design.move_plan_survivors`, a `changed` note).
    - **`generators_draft`** — input: the plan's generators (each a separate
      input part: editing one plan entry — editing one generator in
      revision mode, editing the plan's tests doesn't touch the step) + the input format from
@@ -154,26 +164,26 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      heavier test, not a new idea. No survivors — `skipped`. Input: the survivors (name,
      verdict, the uncaught groups, borderline or not, code), the
      input format, `algorithm_hint`, `constraints.yaml`
-     without TL/ML. The main solution, the legend, the examples' input, the current plan, the
+     without TL/ML. The main solution, the legend, the examples' input, the current design, the
      survivors' local times and the TL are the
-     context of the call, not its input: the plan this step itself extends doesn't make it
+     context of the call, not its input: the design this step itself extends doesn't make it
      `stale`, and the same survivors after it — a cache hit, the model isn't called for
      them again; some of them caught — the rest are a new input. Output: the same
-     `authoring/tests_plan.yaml` with new blocks (`covers: solutions/<name>`, `status:
-     proposed`) and new generators; the current plan must stay as is
-     (`tests_plan.check_plan_extends`, otherwise nothing is applied), an `each_test`
-     group's number of tests stays a divisor of its points (`tests_plan.each_test_errors`:
+     `authoring/tests_design.yaml` with new entries of `survivors` (`covers:
+     solutions/<name>`, `status: proposed`) and new generators; the current design must stay as
+     is (`tests_design.check_design_extends`, otherwise nothing is applied), an `each_test`
+     group's number of tests stays a divisor of its points (checked when the plan is built:
      the request lists each such group's count and the larger numbers it may grow to, so
-     a test for a survivor comes with variations up to the next one), and its entries are
+     a test for a survivor comes with variations up to the next one), and the current entries are
      written back exactly as they were (`keep_current_entries`), so that the kept
-     generators stay cache hits of `generators_draft`. A survivor no block refers to, or
-     an uncaught group of it that no block referring to it is in — an `uncovered` note; a solution the model can't catch (it may be correct) — an
+     generators stay cache hits of `generators_draft`. A survivor no test refers to, or
+     an uncaught group of it that no test referring to it is in — an `uncovered` note; a solution the model can't catch (it may be correct) — an
      `uncertain` note, the author decides. The model finds the input from the code and
      doesn't trace the solutions by hand: when the code shows no input where the
      difference matters, it stops at `uncertain` instead of proving the solutions
      equivalent. Why: proving that a wrong solution whose mistake a later loop undoes is in
      fact correct once took the call minutes of hand simulation. After the step `llm generate` runs
-     `SURVIVOR_RECHECK_STEPS` (`generators_draft` … `run_groups`) again; with
+     `SURVIVOR_RECHECK_STEPS` (`tests_plan_from_design` … `run_groups`) again; with
      `--survivor-rounds N` (1 by default, `0` — the step doesn't run) the step runs up
      to N times in one run, again even with the same survivors
      (`pipeline._survivor_rounds`).

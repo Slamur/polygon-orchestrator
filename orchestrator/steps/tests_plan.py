@@ -5,24 +5,23 @@ The substantive part of test preparation — implementing what the author ordere
 (`generator_ideas`, `specific_test_ideas`) and edge cases of the input — is done here, in a
 small response: the model writes the test design `authoring/tests_design.yaml`
 (`templates/tests_design_format.yaml`) — generators and command templates whose values are
-formulas over a test group's limits — and the orchestrator builds from it
-`authoring/tests_plan.yaml` in the `templates/tests_plan_format.yaml` format
+formulas over a test group's limits — and the mechanical step `tests_plan_from_design`
+builds from it `authoring/tests_plan.yaml` in the `templates/tests_plan_format.yaml` format
 (`orchestrator/steps/tests_design.py`). The code from the plan is written by the next steps —
 `generators_draft` (generators) and `test_script_draft` (the script); they don't see
 the spec, so the plan is self-contained. Parsing the plan (`parse_tests_plan`) is
-shared by all three steps.
+shared by these steps.
 
-The plan is the base one: tests aimed at particular wrong solutions
+The ideas of the design are the base tests: tests aimed at particular wrong solutions
 (`solutions.known_wrong_approaches`) aren't designed here — they are added only for
 a wrong solution that the base tests don't catch, once the solutions are run on them.
-Blocks of the current plan that cover wrong approaches are carried over when the plan is
-rebuilt from the design.
+They are in the design's section `survivors` (`tests_survivors`): this step may fix them, but
+doesn't drop them (`tests_design.restore_survivors`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -213,30 +212,6 @@ def _check_command(
             )
 
 
-def check_plan_extends(old: dict[str, Any], new: dict[str, Any]) -> None:
-    """`new` only adds to `old`: every generator, named value and test block of `old` is
-    in `new` unchanged, the test blocks in the same order. `TestsPlanError` — not so."""
-    errors: list[str] = []
-    for key, what in (("generators", "generator"), ("constants", "named value")):
-        new_entries = {e.get("name"): e for e in new.get(key) or [] if isinstance(e, dict)}
-        for entry in old.get(key) or []:
-            name = entry.get("name") if isinstance(entry, dict) else None
-            if new_entries.get(name) != entry:
-                errors.append(f"{what} '{name}' is removed or changed")
-    new_tests = list(new.get("tests") or [])
-    position = 0
-    for index, block in enumerate(old.get("tests") or []):
-        try:
-            position = new_tests.index(block, position) + 1
-        except ValueError:
-            errors.append(f"tests[{index}] ({block.get('description', '?')}) is removed or changed")
-    if errors:
-        raise TestsPlanError(
-            f"{TESTS_PLAN_ARTIFACT} must keep the current plan and only add to it: "
-            + "; ".join(errors)
-        )
-
-
 def block_groups(block: dict[str, Any]) -> list[str]:
     """The groups of a plan's test block: `group` — a name or a list of names."""
     group = block.get("group")
@@ -349,19 +324,19 @@ def load_tests_plan(
     step_name: str, problem_id: str, upstream_artifacts: dict[str, Any] | None
 ) -> dict[str, Any]:
     """The plan from the `upstream_artifacts` of a step that builds code from it. No
-    plan or it doesn't parse — `ValueError`: first `tests_plan` (or
-    editing `tests_plan.yaml` by hand)."""
+    plan or it doesn't parse — `ValueError`: first `tests_plan` and
+    `tests_plan_from_design`."""
     if not upstream_artifacts or TESTS_PLAN_ARTIFACT not in upstream_artifacts:
         raise ValueError(
             f"Step '{step_name}' for '{problem_id}': upstream_artifacts has no "
-            f"'{TESTS_PLAN_ARTIFACT}' — the 'tests_plan' step must succeed first"
+            f"'{TESTS_PLAN_ARTIFACT}' — the 'tests_plan_from_design' step must succeed first"
         )
     try:
         return parse_tests_plan(upstream_artifacts[TESTS_PLAN_ARTIFACT])
     except TestsPlanError as exc:
         raise ValueError(
             f"Step '{step_name}' for '{problem_id}': {exc} — fix "
-            f"authoring/{TESTS_PLAN_ARTIFACT} or run the 'tests_plan' step again"
+            f"authoring/{TESTS_DESIGN_ARTIFACT} or run the 'tests_plan' step again"
         ) from exc
 
 
@@ -466,61 +441,66 @@ def extra_context_documents(
 def primary_artifact_path(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> Path:
-    return authoring_path(Path(problems_dir) / problem_id, TESTS_PLAN_ARTIFACT)
-
-
-def design_artifact_path(
-    problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
-) -> Path:
     return authoring_path(Path(problems_dir) / problem_id, TESTS_DESIGN_ARTIFACT)
+
+
+def artifact_present(
+    problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
+) -> bool:
+    """The design; or the plan alone — of a problem prepared before the design existed: the
+    model isn't called just to have one."""
+    problem_dir = Path(problems_dir) / problem_id
+    return any(
+        authoring_path(problem_dir, name).is_file()
+        for name in (TESTS_DESIGN_ARTIFACT, TESTS_PLAN_ARTIFACT)
+    )
 
 
 def current_artifacts(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Path]:
-    """The step's current files for revision mode: `tests_design.yaml` — what the model
-    writes; the plan is built from it."""
+    """The step's current files for revision mode: `tests_design.yaml`."""
     return existing_artifacts(
-        {TESTS_DESIGN_ARTIFACT: design_artifact_path(problem_id, spec, problems_dir=problems_dir)}
+        {TESTS_DESIGN_ARTIFACT: primary_artifact_path(problem_id, spec, problems_dir=problems_dir)}
     )
 
 
-def _current_plan_text(plan_path: Path) -> str | None:
-    return plan_path.read_text(encoding="utf-8") if plan_path.is_file() else None
-
-
-def _each_test_targets(constraints_yaml: str, plan_text: str | None) -> list[dict[str, Any]]:
+def _each_test_targets(constraints_yaml: str, design_text: str | None) -> list[dict[str, Any]]:
     """The `each_test` groups for the prompt (`tests_design.each_test_targets`); limits
     that can't be read — none (the design's check reports them)."""
     from orchestrator.steps.tests_design import TestsDesignError, each_test_targets, parse_limits
 
     try:
         limits = parse_limits(constraints_yaml)
-        plan = yaml.safe_load(plan_text) if plan_text else None
+        design = yaml.safe_load(design_text) if design_text else None
     except (TestsDesignError, yaml.YAMLError):
         return []
-    return each_test_targets(limits, plan if isinstance(plan, dict) else None)
+    return each_test_targets(limits, design if isinstance(design, dict) else None)
 
 
-def _derive(
-    spec: ProblemSpec, constraints_yaml: str, plan_path: Path
-) -> Callable[[dict[str, str]], tuple[dict[str, str], list[dict[str, Any]]]]:
-    """`tests_plan.yaml` from the design (`tests_design.plan_from_design`, the current
-    plan — for its blocks for wrong solutions) and notes about what the plan doesn't cover
-    (`uncovered_notes`)."""
-    # Imported here: `tests_design` takes the plan's checks from this module.
-    from orchestrator.steps.tests_design import plan_from_design
+def _postprocess(spec: ProblemSpec, current_design: str | None):
+    """The `problem_id` — from the spec, and the current design's tests for wrong solutions
+    the response dropped (`tests_design.restore_survivors`)."""
+    from orchestrator.steps.tests_design import restore_survivors
 
-    def derive(artifacts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
-        text = plan_from_design(
-            artifacts[TESTS_DESIGN_ARTIFACT],
-            constraints_yaml,
-            spec.problem_id,
-            _current_plan_text(plan_path),
-        )
-        return {TESTS_PLAN_ARTIFACT: text}, uncovered_notes(parse_tests_plan(text), spec)
+    set_problem_id = set_spec_problem_id(spec.problem_id, TESTS_DESIGN_ARTIFACT)
 
-    return derive
+    def postprocess(artifacts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        artifacts, notes = set_problem_id(artifacts)
+        if TESTS_DESIGN_ARTIFACT not in artifacts:
+            return artifacts, notes
+        text, restored = restore_survivors(artifacts[TESTS_DESIGN_ARTIFACT], current_design)
+        if not restored:
+            return artifacts, notes
+        note = {
+            "field": "survivors",
+            "kind": "restored",
+            "explanation": f"the response dropped the tests for {', '.join(restored)} — "
+            "put back from the current design",
+        }
+        return {**artifacts, TESTS_DESIGN_ARTIFACT: text}, [*notes, note]
+
+    return postprocess
 
 
 def run_step(
@@ -539,45 +519,39 @@ def run_step(
     Input: the `generation` section (generator ideas, concrete tests, the script
     style), `solutions.algorithm_hint`, the input
     format and the legend from `statement_draft`, `constraints.yaml` without TL/ML —
-    the only source of ranges and groups. Output — `authoring/tests_design.yaml` from
-    the model and `authoring/tests_plan.yaml` built from it; a design that doesn't parse
+    the only source of ranges and groups. Output — `authoring/tests_design.yaml`; a design that doesn't parse
     or doesn't give a valid plan (`tests_design.plan_from_design`) isn't written: the
     response goes to conflicts and stays for `llm apply`.
     """
     # Imported here: `tests_design` takes the plan's checks from this module.
-    from orchestrator.steps.tests_design import plan_from_design
+    from orchestrator.steps.tests_design import plan_from_design, restore_survivors
 
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    plan_path = primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
+    design_path = primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
+    current_design = design_path.read_text(encoding="utf-8") if design_path.is_file() else None
     plan_constraints = constraints_without_limits(constraints_yaml)
     context = {
         "problem_id": spec.problem_id,
         **_build_context_sections(spec),
         "constraints_yaml": plan_constraints,
         "tests_run": _tests_run(upstream_artifacts),
-        "each_test_groups": _each_test_targets(plan_constraints, _current_plan_text(plan_path)),
+        "each_test_groups": _each_test_targets(plan_constraints, current_design),
     }
     input_hash = compute_input_hash(problem_id, spec, upstream_artifacts)
     input_values = compute_input_values(*hash_inputs(problem_id, spec, upstream_artifacts))
     context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
 
     def resolve_artifact_path(filename: str) -> Path:
-        if filename == TESTS_PLAN_ARTIFACT:
-            return plan_path
         if filename != TESTS_DESIGN_ARTIFACT:
             raise ValueError(
                 f"Step '{STEP_NAME}' returns only {TESTS_DESIGN_ARTIFACT}, got '{filename}'"
             )
-        return design_artifact_path(problem_id, spec, problems_dir=problems_dir)
+        return design_path
 
     def validate_artifacts(artifacts: dict[str, str]) -> None:
         check_artifact_names(STEP_NAME, {TESTS_DESIGN_ARTIFACT}, artifacts)
-        plan_from_design(
-            artifacts[TESTS_DESIGN_ARTIFACT],
-            plan_constraints,
-            spec.problem_id,
-            _current_plan_text(plan_path),
-        )
+        design, _ = restore_survivors(artifacts[TESTS_DESIGN_ARTIFACT], current_design)
+        plan_from_design(design, plan_constraints, spec.problem_id)
 
     return run_generative_step(
         step_name=STEP_NAME,
@@ -594,6 +568,5 @@ def run_step(
         problems_dir=problems_dir,
         templates_dir=templates_dir,
         extra_context_documents=extra_context_documents(spec, templates_dir=templates_dir),
-        postprocess_artifacts=set_spec_problem_id(spec.problem_id, TESTS_DESIGN_ARTIFACT),
-        derive_artifacts=_derive(spec, plan_constraints, plan_path),
+        postprocess_artifacts=_postprocess(spec, current_design),
     )

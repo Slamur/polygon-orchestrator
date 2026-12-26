@@ -8,9 +8,11 @@ from orchestrator.steps.tests_design import (
     TestsDesignError,
     build_tests_plan,
     each_test_targets,
+    move_plan_survivors,
     parse_limits,
     parse_tests_design,
     plan_from_design,
+    restore_survivors,
 )
 from orchestrator.steps.tests_plan import parse_tests_plan
 
@@ -59,10 +61,12 @@ GENERATORS = [
 ]
 
 
-def _design(ideas, constants=None):
+def _design(ideas, constants=None, survivors=None):
     design = {"problem_id": "example-problem", "generators": GENERATORS, "ideas": ideas}
     if constants is not None:
         design["constants"] = constants
+    if survivors is not None:
+        design["survivors"] = survivors
     return yaml.safe_dump(design, sort_keys=False)
 
 
@@ -74,10 +78,17 @@ def _idea(tests, groups="all", idea_id="specific_test_ideas[0]", **extra):
     return idea
 
 
-def _build(ideas, constraints=CONSTRAINTS, current_plan=None, constants=None):
+def _survivor(tests, groups="all", covers="solutions/wa_cpp_off.cpp", **extra):
+    entry = {"covers": [covers], "status": "proposed", "what": "trap", "tests": tests}
+    if groups is not None:
+        entry["groups"] = groups
+    return entry | extra
+
+
+def _build(ideas, constraints=CONSTRAINTS, survivors=None, constants=None):
     limits = parse_limits(constraints)
-    design = parse_tests_design(_design(ideas, constants), limits)
-    return build_tests_plan(design, limits, "example-problem", current_plan)
+    design = parse_tests_design(_design(ideas, constants, survivors), limits)
+    return build_tests_plan(design, limits, "example-problem")
 
 
 def _constants(plan):
@@ -240,30 +251,11 @@ def test_groups_without_test_groups_are_rejected():
         parse_tests_design(_design([_idea(["gen_equal -n=1"])]), parse_limits(FLAT_CONSTRAINTS))
 
 
-def test_wrong_solution_blocks_of_the_current_plan_are_kept():
-    current = {
-        "generators": [
-            *GENERATORS,
-            {"name": "gen_trap", "status": "proposed", "params": [], "algorithm": "x"},
-            {"name": "gen_unused", "status": "proposed", "params": []},
-        ],
-        "constants": [
-            {"name": "trapN", "value": "half + 1", "description": "x"},
-            {"name": "half", "value": "50", "description": "x"},
-            {"name": "other", "value": "1", "description": "x"},
-        ],
-        "tests": [
-            {"description": "old base", "group": "3", "covers": [], "commands": ["gen_equal -n=1"]},
-            {
-                "description": "trap",
-                "group": "2",
-                "status": "proposed",
-                "covers": ["solutions/wa_cpp_off.cpp"],
-                "commands": ["gen_trap -n=trapN"],
-            },
-        ],
-    }
-    plan = _build([_idea(["gen_equal -n={n.max}"])], current_plan=current)
+def test_tests_for_wrong_solutions_go_to_the_end_of_their_groups():
+    plan = _build(
+        [_idea(["gen_equal -n={n.max}"])],
+        survivors=[_survivor(["gen_equal -n={n.max / 2}"], groups=["2"], rationale="why")],
+    )
 
     assert [(b["group"], b["description"]) for b in plan["tests"]] == [
         ("1", "max tests"),
@@ -271,9 +263,83 @@ def test_wrong_solution_blocks_of_the_current_plan_are_kept():
         ("2", "trap"),
         ("3", "max tests"),
     ]
-    assert [g["name"] for g in plan["generators"]] == ["gen_rand", "gen_equal", "gen_trap"]
-    names = [entry["name"] for entry in plan["constants"]]
-    assert "trapN" in names and "half" in names and "other" not in names
+    trap = plan["tests"][2]
+    assert trap["covers"] == ["solutions/wa_cpp_off.cpp"]
+    assert (trap["status"], trap["rationale"]) == ("proposed", "why")
+    assert trap["commands"][0].removeprefix("gen_equal -n=") in _constants(plan)
+
+
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        (_survivor(["gen_equal -n=1"], covers="own[0]"), "covers must be a non-empty list"),
+        (_survivor(["gen_other -n=1"]), "'gen_other' is not in 'generators'"),
+        (_survivor(["gen_equal -n=1"], groups=["9"]), "no such group"),
+        (_survivor(["gen_equal -n={m.max}"]), "no variable 'm'"),
+    ],
+)
+def test_parse_tests_design_rejects_survivors(entry, message):
+    text = _design([_idea(["gen_equal -n={n.max}"])], survivors=[entry])
+    with pytest.raises(TestsDesignError, match=message.replace("[", r"\[")):
+        parse_tests_design(text, parse_limits(CONSTRAINTS))
+
+
+def test_dropped_tests_for_wrong_solutions_are_restored_with_what_they_use():
+    trap = {"name": "gen_trap", "status": "proposed", "params": [], "algorithm": "x"}
+    constants = [
+        {"name": "half", "value": "50", "description": "x"},
+        {"name": "trapN", "value": "half + 1", "description": "x"},
+        {"name": "other", "value": "1", "description": "x"},
+    ]
+    kept = _survivor(["gen_equal -n=2"], covers="solutions/wa_cpp_b.cpp")
+    current = yaml.safe_load(
+        _design(
+            [_idea(["gen_equal -n=1"])],
+            constants,
+            [_survivor(["gen_trap -n=trapN"]), kept],
+        )
+    )
+    current["generators"] = [*current["generators"], trap]
+    current_text = yaml.safe_dump(current, sort_keys=False)
+    # The response fixed one entry and dropped the other.
+    fixed = {**kept, "tests": ["gen_equal -n=3"]}
+    text, restored = restore_survivors(
+        _design([_idea(["gen_equal -n=9"])], survivors=[fixed]), current_text
+    )
+
+    assert restored == ["solutions/wa_cpp_off.cpp"]
+    design = yaml.safe_load(text)
+    assert [e["tests"] for e in design["survivors"]] == [["gen_equal -n=3"], ["gen_trap -n=trapN"]]
+    assert [g["name"] for g in design["generators"]] == ["gen_rand", "gen_equal", "gen_trap"]
+    assert [c["name"] for c in design["constants"]] == ["half", "trapN"]
+    # Nothing dropped — the text as is, with its comments.
+    assert restore_survivors("# note\n" + current_text, current_text)[1] == []
+
+
+def test_tests_for_wrong_solutions_of_an_old_plan_move_into_the_design():
+    ideas = [_idea(["gen_equal -n={n.max}"])]
+    design = _design(ideas)
+    plan = _build(ideas)
+    before = _constants(plan)
+    name = next(iter(before))
+    plan["tests"].append(
+        {
+            "description": "trap",
+            "group": ["2", "3"],
+            "status": "proposed",
+            "covers": ["solutions/wa_cpp_off.cpp"],
+            "commands": [f"gen_equal -n={name}"],
+        }
+    )
+    moved = move_plan_survivors(design, yaml.safe_dump(plan), CONSTRAINTS)
+
+    rebuilt = yaml.safe_load(plan_from_design(moved, CONSTRAINTS, "example-problem"))
+    traps = [b for b in rebuilt["tests"] if b["description"] == "trap"]
+    assert [b["group"] for b in traps] == ["2", "3"]
+    # A copied value of a formula isn't defined twice.
+    assert _constants(rebuilt) == before
+    # A design that already has the section is the only source.
+    assert move_plan_survivors(moved, yaml.safe_dump(plan), CONSTRAINTS) is None
 
 
 def test_plan_from_design_gives_a_valid_plan_with_a_header():
@@ -317,29 +383,18 @@ def test_each_test_group_needs_a_number_of_tests_dividing_its_points():
     assert sum(len(b["commands"]) for b in plan["tests"] if b["group"] == "2") == 5
 
 
-def test_each_test_count_includes_the_kept_tests_for_wrong_solutions():
-    current = {
-        "generators": GENERATORS,
-        "tests": [
-            {
-                "description": "trap",
-                "group": ["2", "3"],
-                "status": "proposed",
-                "covers": ["solutions/wa_cpp_off.cpp"],
-                "commands": ["gen_equal -n=7"],
-            }
-        ],
-    }
+def test_each_test_count_includes_the_tests_for_wrong_solutions():
+    survivors = [_survivor(["gen_equal -n=7"], groups=["2", "3"])]
     limits = parse_limits(EACH_TEST_CONSTRAINTS)
-    assert each_test_targets(limits, current) == [
+    assert each_test_targets(limits, {"survivors": survivors}) == [
         {"name": "2", "points": 30, "allowed": [1, 2, 3, 5, 6, 10, 15, 30], "kept": 1}
     ]
 
-    with pytest.raises(TestsDesignError, match=r"has 4 test\(s\).*\(3 from the design, 1 kept"):
+    with pytest.raises(TestsDesignError, match=r"has 4 test\(s\).*\(3 from the ideas, 1 for wrong"):
         _build(
             [_idea(["gen_equal -n={n.max}", "gen_equal -n={n.min}", "gen_equal -n={n.lo}"])],
             constraints=EACH_TEST_CONSTRAINTS,
-            current_plan=current,
+            survivors=survivors,
         )
 
 

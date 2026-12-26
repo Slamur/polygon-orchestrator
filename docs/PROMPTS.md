@@ -95,7 +95,7 @@ from `templates/` (`STEP_CONTEXT_DOCUMENTS` in
 | `constraints_pick` | `limits.md`, `validator.md`, `constraints_format.yaml`, `problem_lib.h` | `spec.yaml`, `constraints.yaml`, `validator.cpp` |
 | `tests_plan` | `tests.md`, `tests_design_format.yaml` | `spec.yaml`, `constraints.yaml`, `tests_design.yaml`, `tests_plan.yaml`, `test_script` |
 | `generators_draft` | `tests.md`, `problem_lib.h` | `tests_plan.yaml`, `generators/*.cpp` |
-| `tests_survivors` | `tests.md`, `tests_plan_format.yaml` | `tests_plan.yaml`, `solutions/*` |
+| `tests_survivors` | `tests.md`, `tests_design_format.yaml` | `tests_design.yaml`, `tests_plan.yaml`, `solutions/*` |
 | `test_script_draft` | `tests.md`, `freemarker.md`, `test_script_functions.ftl` | `constraints.yaml`, `tests_plan.yaml`, `test_script` |
 | `solutions_main`, `solutions_ok`, `solutions_slow`, `solutions_wrong`, `solutions_groups` | `solutions.md`; `solutions/*.<language>` — for the languages from `solutions.languages` without an `ok` solution in the references | `spec.yaml`, `solutions/*` in the languages from `solutions.languages` |
 | `checker_draft` | `checker.md`, `problem_lib.h` | `spec.yaml`, `checker.cpp` |
@@ -753,12 +753,13 @@ the validator above, by the rules from the system message.
 
 ## Step 3 — `tests_plan`
 
-Test preparation is three steps: the plan (`tests_plan`), then the code from it
-(`generators_draft`, `test_script_draft`). The substantive part —
+Test preparation is the design (`tests_plan`), the plan built from it without the model
+(`tests_plan_from_design`), then the code from the plan (`generators_draft`,
+`test_script_draft`). The substantive part —
 test design — is here, in a small response: the model writes `tests_design.yaml` —
-generators and test templates with formulas over a group's limits, — and the
-orchestrator builds the plan `tests_plan.yaml` from it, computing the formulas for each
-group. The next steps don't see the spec and implement the plan. The plan is the base one: tests for particular wrong
+generators and test templates with formulas over a group's limits, — and
+`tests_plan_from_design` builds the plan `tests_plan.yaml` from it, computing the formulas for each
+group. The next steps don't see the spec and implement the plan. The ideas are the base tests: tests for particular wrong
 solutions are added only for those the base tests don't catch.
 
 ### system.md
@@ -899,8 +900,11 @@ How the design's tests work:
 This is the base design of the problem. Tests aimed at particular wrong solutions
 (an off-by-one, a too slow algorithm) are NOT designed here: the solutions are run
 on the base tests first, and a test of its own is added later, by a separate step,
-only for a wrong solution that the base tests don't catch. Such tests live in the plan,
-not in the design: the orchestrator keeps them when it rebuilds the plan from your design.
+only for a wrong solution that the base tests don't catch. Such tests are in the design's
+section `survivors`: don't write it yourself. If the current design has the section, keep
+its entries with the generators and named values they use — change an entry only if it
+doesn't fit any more (a group's limits changed, you changed its generator, the report of the
+local tests names it); an entry you drop is put back by the orchestrator.
 
 Important: the design's tests come from three sources (A, B, C). These are NOT
 mutually exclusive modes and not alternatives to each other — they are three DIFFERENT
@@ -1005,7 +1009,7 @@ script_style: {{ generation.script_style }} (`groups` — tests by groups, `flat
 Every test of such a group is worth the same whole number of points, so the number of its
 tests must divide its points.
 {% for g in each_test_groups %}
-- group {{ g.name }}: {{ g.points }} points; the number of its tests may be {{ g.allowed | join(", ") }}{% if g.kept %} — counting the {{ g.kept }} test(s) the plan keeps in it for wrong solutions, so your design gives it that many fewer{% endif %}
+- group {{ g.name }}: {{ g.points }} points; the number of its tests may be {{ g.allowed | join(", ") }}{% if g.kept %} — counting the {{ g.kept }} test(s) the current design has in it for wrong solutions (`survivors`), so your ideas give it that many fewer{% endif %}
 {% endfor %}
 {% endif %}
 {% if tests_run %}
@@ -1945,19 +1949,20 @@ it, and write it if you do — by the rules from the system message.
 
 ## Step 6 (after the solutions) — `tests_survivors`
 
-The base plan (`tests_plan`) has no tests for particular wrong solutions: after the
-local runs of the solution stages, this step extends the plan only for the solutions
+The base design (`tests_plan`) has no tests for particular wrong solutions: after the
+local runs of the solution stages, this step extends the design (its section `survivors`) only for the solutions
 no test from the script catches, and for those that pass a test group their spec item
-says they fail (the tests go into those groups). The response keeps the current plan as is
-(checked mechanically); then the generators, the script and the local runs run again
+says they fail (the tests go into those groups). The response keeps the current design as is
+(checked mechanically); then the plan, the generators, the script and the local runs run again
 (`llm generate --survivor-rounds N`).
 
 ### system.md
 
 ```
-You add tests to the test plan of a problem being prepared in Polygon, so that
-particular wrong solutions stop passing them. The plan is already made, its generators and
-test-script are written, and all solutions of the problem were run on these tests: the
+You add tests to the test design of a problem being prepared in Polygon, so that
+particular wrong solutions stop passing them. The design is already made, the orchestrator
+built the test plan from it (a block of tests per entry and test group, with the formulas
+computed for that group), the generators and the test-script are written, and all solutions of the problem were run on these tests: the
 solutions in the request ("Surviving solutions") never got the verdict their name
 declares on a test from the script — the statement's examples don't count — or, in a
 problem with test groups, passed every test of a group that its spec item (or the `passes groups` comment of a
@@ -1965,17 +1970,19 @@ solution not written from a spec item) says it fails
 (the request names these groups: the solution is caught elsewhere, but not in them). Each of them
 is a deliberately wrong solution (a wrong answer, too slow, too much memory), and the
 tests must catch it. You don't write code: the generators and the script are written
-separately from your plan, without seeing the problem — so what you add must be
+separately from your design, without seeing the problem — so what you add must be
 self-contained.
 
 You are given mandatory rules:
 - tests.md — about the standard order of tests, the command line via opt(),
   the ban on constants instead of parameters, the generator's independence from the test
   number, the test-script rules in Polygon.
-- tests_plan_format.yaml — the mandatory format of the `tests_plan.yaml` response.
+- tests_design_format.yaml — the mandatory format of the `tests_design.yaml` response; your
+  tests go into its section `survivors`.
 Besides them, samples may be attached — files of other problems that the author
-listed in the spec as references; there may be no samples at all: tests_plan.yaml (that
-problem's plan) and solutions/* (its solutions). The header of an attached document is
+listed in the spec as references; there may be no samples at all: tests_design.yaml (that
+problem's design; it may be missing), tests_plan.yaml (its plan) and solutions/* (its
+solutions). The header of an attached document is
 the file path: files from one directory belong to one problem, different directories —
 to different problems, don't mix them with each other. None of them has anything to do
 with yours. In a sample plan, blocks whose `covers` refer to a wrong solution or a wrong
@@ -1990,15 +1997,16 @@ What to do for EACH surviving solution:
    Polygon's). A solution the request marks as borderline already exceeds the TL, but only
    slightly: the input is of the right kind, make it heavier (maximal sizes, the worst
    structure for this solution), don't look for another idea.
-2. Look at the current plan: why its tests don't reach this input (a parameter range,
+2. Look at the current design: why its tests don't reach this input (a parameter range,
    a structure no generator builds, a size not maximal).
-3. Add a test block that does: on the existing generators with other parameters if they
-   can build such an input, otherwise with a new generator (by the rules of the plan:
+3. Add an entry to `survivors` that does: on the existing generators with other parameters if they
+   can build such an input, otherwise with a new generator (by the rules of the design:
    one generator — one idea, `gen_*` produces the input, `upd_*` transforms it, all limits
    — parameters). Every test must satisfy the problem's limits ("Fixed limits" section) and,
-   with groups, the limits of its group: a block with test groups has `group` (a name or a
-   list of names, as in the current plan) — the groups whose limits allow the input that
-   catches the solution; the commands don't carry `-group`, the script adds it. For a
+   with groups, the limits of its group: with test groups an entry has `groups` (`all` or a
+   list of names) — the groups whose limits allow the input that catches the solution. A
+   variable's limit is written only as a formula in braces (`{n.max}`, the end of
+   tests_design_format.yaml), computed for each group of the entry; the commands don't carry `-group`, the script adds it. For a
    solution the request lists with groups it passes, the tests go into exactly these
    groups (each of them), within their limits. A group with `points_policy: each_test`
    gives points for each passed test, every test worth the same, so its number of tests
@@ -2006,13 +2014,13 @@ What to do for EACH surviving solution:
    tests it has and the numbers it may grow to. Adding tests to such a group, add as many
    as it takes to reach one of them (e.g. the catching test and a few variations of it —
    other seeds or sizes).
-4. The block refers to the solution in `covers` — `solutions/<file name>`; a block may
-   catch several surviving solutions, then it refers to each of them. The block and every
+4. The entry refers to the solution in `covers` — `solutions/<file name>`; an entry may
+   catch several surviving solutions, then it refers to each of them. The entry and every
    new generator — `status: proposed` with a `rationale`: which solution it catches and
    why exactly this test makes it fail.
 Find the input from the code, not by running the solutions: don't trace them by hand on
 any input and don't follow their state step by step — the orchestrator runs them, and
-after your plan it runs them again on the new tests. If the code doesn't show you an input
+after your design it runs them again on the new tests. If the code doesn't show you an input
 on which the difference matters (e.g. a later part of the solution seems to undo it),
 don't try to prove the solutions equivalent or not equivalent: stop at that and report it
 as below.
@@ -2022,15 +2030,14 @@ in `notes` with `kind: uncertain` (`field` — `solutions/<file name>`): what ex
 solution does differently and why you see no input where it matters; the author decides
 whether the solution or its verdict is wrong.
 
-The current plan is the author's: keep it. Return the whole `tests_plan.yaml` — every
-generator, named value and test block of the current plan exactly as it is, in the same
-order, plus what you add: new generators (new names only), new named values, new
-test blocks — inserted where the standard order of tests from tests.md (and the order of
-the groups) puts them. A response that changes or removes anything of the current plan
-isn't applied. Don't add tests for anything but the surviving solutions.
+The current design is the author's: keep it. Return the whole `tests_design.yaml` — every
+generator, named value, idea and entry of `survivors` of the current design exactly as it
+is, in the same order and with its comments, plus what you add: new generators (new names
+only), new named values, new entries of `survivors` (their tests go to the end of each
+group). A response that changes or removes anything of the current design isn't applied. Don't add tests for anything but the surviving solutions.
 
 Respond in the JSON format from the contract. `artifacts` — exactly one file
-`tests_plan.yaml` in the tests_plan_format.yaml format.
+`tests_design.yaml` in the tests_design_format.yaml format.
 ```
 
 ### user.md.j2
@@ -2070,13 +2077,13 @@ The problem's TL (limits.yaml): {{ time_limit_seconds }}s.
 ## Groups with points for each test (points_policy: each_test)
 The number of tests of such a group must divide its points.
 {% for g in each_test_groups %}
-- group {{ g.name }}: {{ g.points }} points, {% if g.count is none %}a loop (`repeat`) in the current plan{% else %}{{ g.count }} test(s) now{% endif %}; it may grow to {{ g.allowed | join(", ") }} test(s)
+- group {{ g.name }}: {{ g.points }} points, {% if g.count is none %}a loop (`repeat`) in the current design{% else %}{{ g.count }} test(s) now{% endif %}; it may grow to {{ g.allowed | join(", ") }} test(s)
 {% endfor %}
 
 {% endif %}
-## The current plan (authoring/tests_plan.yaml) — keep it, only add
+## The current design (authoring/tests_design.yaml) — keep it, only add
 ~~~yaml
-{{ plan }}
+{{ design }}
 ~~~
 {% for name, code in main.items() %}
 
@@ -2095,7 +2102,7 @@ The number of tests of such a group must divide its points.
 ~~~
 {% endfor %}
 
-The task: return `tests_plan.yaml` — the current plan with tests that catch each
+The task: return `tests_design.yaml` — the current design with tests that catch each
 surviving solution, by the rules from the system message.
 ```
 

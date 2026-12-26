@@ -133,8 +133,11 @@ How the design's tests work:
 This is the base design of the problem. Tests aimed at particular wrong solutions
 (an off-by-one, a too slow algorithm) are NOT designed here: the solutions are run
 on the base tests first, and a test of its own is added later, by a separate step,
-only for a wrong solution that the base tests don't catch. Such tests live in the plan,
-not in the design: the orchestrator keeps them when it rebuilds the plan from your design.
+only for a wrong solution that the base tests don't catch. Such tests are in the design's
+section `survivors`: don't write it yourself. If the current design has the section, keep
+its entries with the generators and named values they use — change an entry only if it
+doesn't fit any more (a group's limits changed, you changed its generator, the report of the
+local tests names it); an entry you drop is put back by the orchestrator.
 
 Important: the design's tests come from three sources (A, B, C). These are NOT
 mutually exclusive modes and not alternatives to each other — they are three DIFFERENT
