@@ -36,6 +36,7 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     artifact_filename,
+    canonical_constraints,
     constraints_without_limits,
     existing_artifacts,
     require_constraints_yaml,
@@ -210,7 +211,7 @@ def hash_inputs(
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     plan = load_tests_plan(STEP_NAME, problem_id, upstream_artifacts)
     return {"generation": {"script_style": spec.generation.script_style}}, {
-        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml),
+        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml),
         f"{TESTS_PLAN_ARTIFACT}: generators": dump_plan_part(_generator_signatures(plan)),
         f"{TESTS_PLAN_ARTIFACT}: constants": dump_plan_part(plan.get("constants") or []),
         f"{TESTS_PLAN_ARTIFACT}: tests": dump_plan_part(plan.get("tests")),

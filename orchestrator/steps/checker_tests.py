@@ -41,6 +41,7 @@ from orchestrator.steps.base import (
     MissingArtifactsError,
     StepResult,
     StepRevision,
+    canonical_constraints,
     constraints_without_limits,
     context_sections,
     existing_artifacts,
@@ -105,7 +106,7 @@ def hash_inputs(
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     _inputs(problem_id, upstream_artifacts)
     return input_sections(_sections(spec)), {
-        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml)
+        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml)
     }
 
 
@@ -205,7 +206,9 @@ def run_step(
         "problem_id": spec.problem_id,
         **_sections(spec),
         "checker_cpp": seen[CHECKER_FILENAME],
-        "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
+        "constraints_yaml": constraints_without_limits(
+            require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+        ),
         "checker_run": _run_report(upstream_artifacts),
     }
 

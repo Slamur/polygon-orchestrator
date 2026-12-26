@@ -28,7 +28,6 @@ outdated and nobody reads it.
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -63,6 +62,7 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
+    input_file_hashes,
 )
 from orchestrator.test_groups import EXAMPLES_GROUP
 
@@ -140,12 +140,7 @@ class Gate:
             directory = problem_dir / dirname
             if directory.is_dir():
                 paths += sorted(p for p in directory.rglob("*") if p.is_file())
-        files = {
-            path.relative_to(problem_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in paths
-            if path.is_file()
-        }
-        return {"judged": judged, "files": files}
+        return {"judged": judged, "files": input_file_hashes(problem_dir, paths)}
 
     def hash_inputs(
         self,

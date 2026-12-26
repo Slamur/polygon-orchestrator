@@ -43,6 +43,7 @@ from orchestrator.steps.base import (
     MissingArtifactsError,
     StepResult,
     StepRevision,
+    canonical_constraints,
     constraints_without_limits,
     context_sections,
     existing_artifacts,
@@ -126,7 +127,7 @@ def context_inputs(
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     return context_sections(_statement_sections(spec)), {
         VALIDATOR_FILENAME: _inputs(problem_id, upstream_artifacts)[_VALIDATOR_KEY],
-        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml),
+        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml),
     }
 
 
@@ -205,7 +206,9 @@ def run_step(
     """Runs the `validator_tests` step for `problem_id`: writes `validator_tests.yaml`. A
     response whose tests don't pass `check_validator_tests` isn't applied."""
     context_section, seen = context_inputs(problem_id, spec, upstream_artifacts)
-    constraints_yaml = seen[CONSTRAINTS_ARTIFACT]
+    constraints_yaml = constraints_without_limits(
+        require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    )
     groups = group_names(constraints_yaml)
     context = {
         "problem_id": spec.problem_id,

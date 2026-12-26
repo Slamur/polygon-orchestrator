@@ -45,6 +45,7 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
+    canonical_constraints,
     check_artifact_names,
     constraints_without_limits,
     context_sections,
@@ -437,7 +438,7 @@ def hash_inputs(
     the shared source for `compute_input_hash` and the per-part hashes."""
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     return input_sections(_build_context_sections(spec)), {
-        CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml)
+        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml)
     }
 
 
