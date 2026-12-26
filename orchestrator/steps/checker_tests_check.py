@@ -20,7 +20,6 @@ run it again: a run that failed fails again at once.
 from __future__ import annotations
 
 import datetime
-import hashlib
 import logging
 from pathlib import Path
 from typing import Any, ClassVar
@@ -51,6 +50,7 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
+    input_file_hashes,
 )
 from orchestrator.steps.solutions_check import (
     STATUS_FAILED,
@@ -115,12 +115,7 @@ class CheckerTestsGate:
     ) -> dict[str, Any]:
         """The hashes of the files the run reads."""
         problem_dir = Path(problems_dir) / problem_id
-        files = {
-            path.relative_to(problem_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in _input_files(problem_dir)
-            if path.is_file()
-        }
-        return {"files": files}
+        return {"files": input_file_hashes(problem_dir, _input_files(problem_dir))}
 
     def hash_inputs(
         self,

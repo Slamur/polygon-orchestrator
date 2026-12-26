@@ -58,10 +58,11 @@ from __future__ import annotations
 
 import contextvars
 import datetime
+import hashlib
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -89,6 +90,7 @@ from orchestrator.problem_paths import (
     AUTHORING_DIRNAME,
     PROBLEMS_DIR,
     REMOVED_SUFFIX,
+    authoring_path,
     is_authoring_name,
     is_removed_mark,
 )
@@ -282,6 +284,57 @@ def constraints_without_limits(constraints_yaml: str) -> str:
             continue
         kept.append(line)
     return "".join(kept)
+
+
+# The keys of the TL/ML at the root of `constraints.yaml`, as `constraints_without_limits`
+# cuts them out.
+_LIMITS_KEYS = ("limits", "time_limit_seconds", "memory_limit_mb")
+
+
+def canonical_constraints(constraints_yaml: str, *, with_limits: bool = False) -> str:
+    """The values of `constraints.yaml` for a step's input hash: no comments, sorted keys,
+    one formatting — so that a revision of `constraints_pick` that changes no value reruns
+    nothing. Without TL/ML (`constraints_without_limits`), unless `with_limits` (the local
+    runs need them). The model gets the file itself as text. A text that isn't a YAML
+    mapping — as is: the steps that need it to be one report that."""
+    text = constraints_yaml if with_limits else constraints_without_limits(constraints_yaml)
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text
+    if not isinstance(data, dict):
+        return text
+    if not with_limits:
+        data = {key: value for key, value in data.items() if key not in _LIMITS_KEYS}
+    return yaml.safe_dump(
+        _with_text_keys(data), allow_unicode=True, sort_keys=True, default_flow_style=False
+    )
+
+
+def _with_text_keys(value: Any) -> Any:
+    """Keys as strings: keys of different types (`1:` and `a:`) can't be sorted."""
+    if isinstance(value, dict):
+        return {str(key): _with_text_keys(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_with_text_keys(item) for item in value]
+    return value
+
+
+def input_file_hashes(problem_dir: Path, paths: Iterable[Path]) -> dict[str, str]:
+    """The hashes of the files a local run reads (those that exist), by their path in the
+    problem directory: of the contents, of `constraints.yaml` — of its values
+    (`canonical_constraints`, with TL/ML)."""
+    constraints_path = authoring_path(problem_dir, CONSTRAINTS_ARTIFACT)
+    hashes = {}
+    for path in paths:
+        if not path.is_file():
+            continue
+        content = path.read_bytes()
+        if path == constraints_path:
+            text = content.decode("utf-8", errors="replace")
+            content = canonical_constraints(text, with_limits=True).encode("utf-8")
+        hashes[path.relative_to(problem_dir).as_posix()] = hashlib.sha256(content).hexdigest()
+    return hashes
 
 
 class StepUncertainError(Exception):

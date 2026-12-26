@@ -64,6 +64,7 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     artifact_filename,
+    canonical_constraints,
     constraints_without_limits,
     context_sections,
     directory_artifacts,
@@ -392,7 +393,7 @@ class Stage:
             raise ValueError(
                 f"Step '{self.STEP_NAME}' for '{problem_id}': {_SOLUTIONS_SECTION_SKIP}"
             )
-        constraints_yaml = constraints_without_limits(
+        constraints_yaml = canonical_constraints(
             require_constraints_yaml(self.STEP_NAME, problem_id, upstream_artifacts)
         )
         upstream = {CONSTRAINTS_ARTIFACT: constraints_yaml}
@@ -506,18 +507,21 @@ class Stage:
         (`StepUncertainError`), nothing is written."""
         section, upstream = self.hash_inputs(problem_id, spec, upstream_artifacts)
         inputs = self._inputs(problem_id, upstream_artifacts)
+        constraints_yaml = constraints_without_limits(
+            require_constraints_yaml(self.STEP_NAME, problem_id, upstream_artifacts)
+        )
         context = {
             "problem_id": spec.problem_id,
             "stage": self.key,
             **self._section(spec),
-            "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
+            "constraints_yaml": constraints_yaml,
             "references": inputs["references"],
             "local_run": inputs["local_run"],
         }
         if self.key == "groups":
             context["groups"] = [
                 g.model_dump(mode="json", include={"name", "variables", "special_property"})
-                for g in special_groups(parse_test_groups(upstream[CONSTRAINTS_ARTIFACT]))
+                for g in special_groups(parse_test_groups(constraints_yaml))
             ]
             context["group_results"] = inputs["group_results"]
         current = set(self.current_artifacts(problem_id, spec, problems_dir=problems_dir))

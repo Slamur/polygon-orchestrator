@@ -158,6 +158,12 @@ used in `orchestrator/pipeline.py` before calling
   tests of each group from the last passed `run_tests`). Assembling this part of `statement_draft` —
   `statement_io_section` in `orchestrator/steps/base.py`, shared by these
   steps, split into input and context by `input_sections`/`context_sections`;
+- `constraints.yaml` goes into the hashes by its values, not as text
+  (`base.canonical_constraints`): no comments, sorted keys, one formatting — a revision of
+  `constraints_pick` that changes no value reruns nothing. The model still gets the file as
+  text, with the comments. The local runs hash the contents of the files they read, and
+  `constraints.yaml` — in the same canonical form, but with TL/ML
+  (`base.input_file_hashes`);
 - the hash of the contents of this step's prompt templates (`prompts/<step>/system.md` +
   `user.md.j2`) and of the documents attached to it (`templates/` and
   the spec's reference files) — if a prompt or a sample was edited, the cache must

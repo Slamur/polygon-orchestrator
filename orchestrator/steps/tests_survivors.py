@@ -40,6 +40,7 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
+    canonical_constraints,
     check_artifact_names,
     constraints_without_limits,
     context_sections,
@@ -148,7 +149,7 @@ def hash_inputs(
 ) -> tuple[Any, dict[str, Any] | None]:
     """`(spec section, upstream artifacts)`: `constraints.yaml` without TL/ML, the code of
     each survivor and their verdicts — not their times: those differ from run to run."""
-    constraints_yaml = constraints_without_limits(
+    constraints_yaml = canonical_constraints(
         require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     )
     inputs = _inputs(problem_id, upstream_artifacts)
@@ -306,17 +307,20 @@ def run_step(
     to conflicts and stays for `llm apply`."""
     section, upstream = hash_inputs(problem_id, spec, upstream_artifacts)
     context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
+    constraints_yaml = constraints_without_limits(
+        require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    )
     inputs = _inputs(problem_id, upstream_artifacts)
     current_plan = parse_tests_plan(inputs["plan"])
     context = {
         "problem_id": spec.problem_id,
         **_build_context_sections(spec),
-        "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
+        "constraints_yaml": constraints_yaml,
         "plan": inputs["plan"],
         "main": inputs["main"],
         "survivors": inputs["survivors"],
         "time_limit_seconds": inputs["time_limit_seconds"],
-        "each_test_groups": each_test_targets(current_plan, upstream[CONSTRAINTS_ARTIFACT]),
+        "each_test_groups": each_test_targets(current_plan, constraints_yaml),
     }
 
     def resolve_artifact_path(filename: str) -> Path:
@@ -331,7 +335,7 @@ def run_step(
         plan = parse_tests_plan(artifacts[TESTS_PLAN_ARTIFACT])
         check_plan_extends(current_plan, plan)
         try:
-            groups = parse_test_groups(upstream[CONSTRAINTS_ARTIFACT])
+            groups = parse_test_groups(constraints_yaml)
         except TestGroupsError:
             groups = None  # not this step's error
         errors = each_test_errors(plan, groups)
