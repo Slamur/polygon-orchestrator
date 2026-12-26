@@ -33,6 +33,7 @@ from orchestrator.checks.checker_tests import (
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.polygon.sync import CHECKER_FILENAME
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -41,17 +42,16 @@ from orchestrator.steps.base import (
     MissingArtifactsError,
     StepResult,
     StepRevision,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
     existing_artifacts,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
 )
 from orchestrator.steps.checker_tests_check import CHECKER_TESTS_GATE
 from orchestrator.steps.checker_tests_check import skip_detail as _skip_detail
+from orchestrator.steps.gates import forced_rerun
 
 STEP_NAME = "checker_tests"
 
@@ -68,7 +68,9 @@ def load_inputs(
     path = Path(problems_dir) / problem_id / CHECKER_FILENAME
     return {
         _CHECKER_KEY: path.read_text(encoding="utf-8") if path.is_file() else None,
-        _RUN_KEY: CHECKER_TESTS_GATE.failed_report(problem_id, spec, problems_dir=problems_dir),
+        _RUN_KEY: CHECKER_TESTS_GATE.failed_report(
+            problem_id, spec, STEP_NAME, problems_dir=problems_dir
+        ),
     }
 
 
@@ -93,28 +95,28 @@ def _require_needed(problem_id: str, spec: ProblemSpec) -> None:
         raise ValueError(f"Step '{STEP_NAME}' for '{problem_id}' is not needed: {detail}")
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    _require_needed(problem_id, spec)
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    return _sections(spec), {
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml),
+        CHECKER_FILENAME: _inputs(problem_id, upstream_artifacts)[_CHECKER_KEY],
+    }
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: the comparison rule and the statement's
-    input/output format; `constraints.yaml` without TL/ML. The checker's code isn't part of
-    it: the local run catches a mismatch with the tests. Nor is the local run's report (see
-    `forced_rerun_reason`)."""
-    _require_needed(problem_id, spec)
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    _inputs(problem_id, upstream_artifacts)
-    return input_sections(_sections(spec)), {
-        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml)
-    }
-
-
-def _sections(spec: ProblemSpec) -> dict[str, Any]:
-    return {
-        "custom_comparison_notes": spec.checker.custom_comparison_notes,
-        "statement": statement_io_section(spec, include_output_and_legend=True),
-    }
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def context_inputs(
@@ -122,11 +124,15 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the legend, the examples
-    and the checker's code.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    return context_sections(_sections(spec)), {
-        CHECKER_FILENAME: _inputs(problem_id, upstream_artifacts)[_CHECKER_KEY]
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
+
+
+def _sections(spec: ProblemSpec) -> dict[str, Any]:
+    return {
+        "custom_comparison_notes": spec.checker.custom_comparison_notes,
+        "statement": statement_io_section(spec, include_output_and_legend=True),
     }
 
 
@@ -138,14 +144,11 @@ def compute_input_hash(
     return _cache_compute_input_hash(STEP_NAME, *hash_inputs(problem_id, spec, upstream_artifacts))
 
 
-def forced_rerun_reason(
-    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
-) -> str | None:
-    return CHECKER_TESTS_GATE.revision_reason(_run_report(upstream_artifacts))
-
-
 def _run_report(upstream_artifacts: dict[str, Any] | None) -> dict[str, Any] | None:
     return ((upstream_artifacts or {}).get(INPUTS_KEY) or {}).get(_RUN_KEY)
+
+
+forced_rerun_reason = forced_rerun(CHECKER_TESTS_GATE, _run_report)
 
 
 def extra_context_documents(

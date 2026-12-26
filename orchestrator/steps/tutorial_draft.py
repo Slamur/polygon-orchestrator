@@ -33,6 +33,7 @@ from orchestrator.problem_paths import (
 )
 from orchestrator.spec import ProblemSpec
 from orchestrator.statement_languages import DEFAULT_LANGUAGE, language_name
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     PROBLEMS_DIR,
     PROMPTS_DIR,
@@ -176,7 +177,9 @@ def hash_inputs(
     the shared source for `compute_input_hash` and the per-part hashes
     (`cache.compute_input_values`), so that they don't diverge. Each input file
     is a separate part: revision mode shows the model its "before → after"."""
-    return _section_data(spec), _require_inputs(problem_id, upstream_artifacts)
+    return select_inputs(
+        STEP_NAME, INPUT, _section_data(spec), _require_inputs(problem_id, upstream_artifacts)
+    )
 
 
 def primary_artifact_path(

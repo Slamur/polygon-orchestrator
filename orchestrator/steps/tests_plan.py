@@ -37,6 +37,7 @@ from orchestrator.problem_paths import (
 )
 from orchestrator.references import reference_documents
 from orchestrator.spec import EACH_TEST, SPEC_REFERENCES_FIELD, ProblemSpec, TestGroupHint
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -44,19 +45,18 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
-    canonical_constraints,
     check_artifact_names,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
     existing_artifacts,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
     with_default_lists,
 )
 from orchestrator.steps.constraints_pick import set_spec_problem_id
-from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
+from orchestrator.steps.gates import forced_rerun
+from orchestrator.steps.tests_check import TESTS_GATE
 
 STEP_NAME = "tests_plan"
 TESTS_PLAN_ARTIFACT = TESTS_PLAN_FILENAME
@@ -370,28 +370,20 @@ def _build_context_sections(spec: ProblemSpec) -> dict[str, Any]:
 
 # The errors of the last local tests (`run_tests`) that may come from this step's files:
 # while there are some, the step reruns to revise its files with them (`tests_check`).
-# `tests_check` is imported in the functions: through `local_tests` it imports the test steps.
 INPUTS_KEY = f"{STEP_NAME}: run_tests report"
 
 
 def load_inputs(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Any] | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.failed_report(problem_id, STEP_NAME, problems_dir=problems_dir)
-
-
-def forced_rerun_reason(
-    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
-) -> str | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.revision_reason(_tests_run(upstream_artifacts))
+    return TESTS_GATE.failed_report(problem_id, spec, STEP_NAME, problems_dir=problems_dir)
 
 
 def _tests_run(upstream_artifacts: dict[str, Any] | None) -> dict[str, Any] | None:
     return (upstream_artifacts or {}).get(INPUTS_KEY)
+
+
+forced_rerun_reason = forced_rerun(TESTS_GATE, _tests_run)
 
 
 def compute_input_hash(
@@ -405,19 +397,26 @@ def compute_input_hash(
     return _cache_compute_input_hash(STEP_NAME, *hash_inputs(problem_id, spec, upstream_artifacts))
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    return _build_context_sections(spec), {
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml)
+    }
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What goes into the step's input hash: `(spec section, upstream artifacts)` —
-    the shared source for `compute_input_hash` and the per-part hashes."""
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    return input_sections(_build_context_sections(spec)), {
-        CONSTRAINTS_ARTIFACT: canonical_constraints(
-            constraints_yaml, group_fields=GROUP_AUTHOR_FIELDS
-        )
-    }
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def context_inputs(
@@ -425,9 +424,9 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the legend and the examples' input.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    return context_sections(_build_context_sections(spec)), None
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def extra_context_documents(

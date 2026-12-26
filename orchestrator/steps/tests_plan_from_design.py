@@ -36,6 +36,7 @@ from orchestrator.problem_paths import (
     authoring_path,
 )
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -46,14 +47,13 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     _write_artifacts,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
     existing_artifacts,
     require_constraints_yaml,
 )
 from orchestrator.steps.tests_design import move_plan_survivors, plan_from_design
 from orchestrator.steps.tests_plan import dump_plan_part, parse_tests_plan, uncovered_notes
-from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
 
 STEP_NAME = "tests_plan_from_design"
 
@@ -92,20 +92,28 @@ def _canonical_design(text: str) -> str:
         return text
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    # The number of the spec's test ideas is there for the notes about uncovered ones.
+    return {"specific_test_ideas": len(spec.generation.specific_test_ideas or [])}, {
+        TESTS_DESIGN_FILENAME: _canonical_design(_design_text(problem_id, upstream_artifacts)),
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml),
+    }
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)` for the hash. The number of the spec's test ideas is
-    there for the notes about uncovered ones."""
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    return {"specific_test_ideas": len(spec.generation.specific_test_ideas or [])}, {
-        TESTS_DESIGN_FILENAME: _canonical_design(_design_text(problem_id, upstream_artifacts)),
-        CONSTRAINTS_ARTIFACT: canonical_constraints(
-            constraints_yaml, group_fields=GROUP_AUTHOR_FIELDS
-        ),
-    }
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def compute_input_hash(

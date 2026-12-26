@@ -8,7 +8,7 @@ from orchestrator.model_router import ModelResponse
 from orchestrator.spec import load_spec
 from orchestrator.steps import validator_tests, validator_tests_check
 from orchestrator.steps.base import CONSTRAINTS_ARTIFACT
-from orchestrator.steps.solutions_check import GateFailedError
+from orchestrator.steps.gates import GateFailedError
 from orchestrator.steps.validator_tests_check import VALIDATOR_TESTS_GATE
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -136,7 +136,9 @@ def test_failed_run_makes_the_step_revise_with_its_report(spec, problem_dir, mon
     with pytest.raises(GateFailedError, match="1 validator test"):
         _run_gate(spec, problems_dir)
 
-    report = VALIDATOR_TESTS_GATE.failed_report(PROBLEM_ID, spec, problems_dir=problems_dir)
+    report = VALIDATOR_TESTS_GATE.failed_report(
+        PROBLEM_ID, spec, "validator_tests", problems_dir=problems_dir
+    )
     assert report["failures"] == [failure]
     reason = validator_tests.forced_rerun_reason(PROBLEM_ID, spec, _upstream(spec, problems_dir))
     assert "run_validator_tests" in reason
@@ -148,7 +150,12 @@ def test_failed_run_makes_the_step_revise_with_its_report(spec, problem_dir, mon
 
     # The revised tests make the report outdated.
     (problem_dir / VALIDATOR_TESTS_FILENAME).write_text(TESTS_YAML.replace("11", "0"))
-    assert VALIDATOR_TESTS_GATE.failed_report(PROBLEM_ID, spec, problems_dir=problems_dir) is None
+    assert (
+        VALIDATOR_TESTS_GATE.failed_report(
+            PROBLEM_ID, spec, "validator_tests", problems_dir=problems_dir
+        )
+        is None
+    )
 
 
 def test_problem_errors_fail_the_run_without_a_revision(spec, problem_dir, monkeypatch):
@@ -163,7 +170,12 @@ def test_problem_errors_fail_the_run_without_a_revision(spec, problem_dir, monke
         _run_gate(spec, problems_dir)
 
     assert error.value.rerun_hint == ""
-    assert VALIDATOR_TESTS_GATE.failed_report(PROBLEM_ID, spec, problems_dir=problems_dir) is None
+    assert (
+        VALIDATOR_TESTS_GATE.failed_report(
+            PROBLEM_ID, spec, "validator_tests", problems_dir=problems_dir
+        )
+        is None
+    )
 
 
 def test_passed_run(spec, problem_dir, monkeypatch):

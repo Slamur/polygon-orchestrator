@@ -17,7 +17,7 @@ from orchestrator.checks.local_tests import TestIssue as Issue
 from orchestrator.llm_report import COMMENT_MARKER
 from orchestrator.spec import load_spec
 from orchestrator.steps import tests_check
-from orchestrator.steps.solutions_check import STATUS_FAILED, GateFailedError
+from orchestrator.steps.gates import STATUS_FAILED, GateFailedError
 from orchestrator.steps.tests_check import REVISING_STEPS, TESTS_GATE
 
 REPO_ROOT = Path(__file__).parent.parent
@@ -60,12 +60,12 @@ def _run_gate(spec, problem_dir):
     )
 
 
-def _routed(problem_dir):
+def _routed(spec, problem_dir):
     return {
         step: [
             issue["message"]
             for issue in (
-                TESTS_GATE.failed_report(PROBLEM_ID, step, problems_dir=problem_dir.parent)
+                TESTS_GATE.failed_report(PROBLEM_ID, spec, step, problems_dir=problem_dir.parent)
                 or {"issues": []}
             )["issues"]
         ]
@@ -82,11 +82,11 @@ def test_passing_run_records_a_confirmed_entry(spec, problem_dir, monkeypatch):
     assert [note["kind"] for note in result.notes] == ["passed", "warning"]
     entry = load_cache_entry(PROBLEM_ID, "run_tests", problems_dir=problem_dir.parent)
     assert entry.status == "confirmed"
-    assert _routed(problem_dir) == {step: [] for step in REVISING_STEPS}
+    assert _routed(spec, problem_dir) == {step: [] for step in REVISING_STEPS}
 
 
 def test_report_keeps_the_tests_per_group_of_a_passed_run_only(spec, problem_dir, monkeypatch):
-    from orchestrator.steps.solutions_check import load_run_report
+    from orchestrator.steps.gates import load_run_report
 
     counts = {"1": 10, "2": 5, None: 1}
     monkeypatch.setattr(tests_check, "_run", lambda *args, **kwargs: ([], [], counts))
@@ -126,7 +126,7 @@ def test_failed_run_routes_each_error_to_the_steps_that_may_cause_it(
 
     entry = load_cache_entry(PROBLEM_ID, "run_tests", problems_dir=problem_dir.parent)
     assert entry.status == STATUS_FAILED
-    routed = _routed(problem_dir)
+    routed = _routed(spec, problem_dir)
     assert {step for step, messages in routed.items() if messages} == steps
     assert all(messages in ([], ["test 2: broken"]) for messages in routed.values())
     if steps:
@@ -146,7 +146,7 @@ def test_report_is_outdated_for_a_step_once_its_files_change(spec, problem_dir, 
 
     # The generators revised with the error: the script, after them, doesn't revise with
     # it too; the plan, before them, still does.
-    routed = _routed(problem_dir)
+    routed = _routed(spec, problem_dir)
     assert routed["generators_draft"] == routed["test_script_draft"] == []
     assert routed["tests_plan"] == ["test 2: exit code 3"]
 
@@ -166,7 +166,7 @@ def test_an_error_goes_to_later_steps_only_while_earlier_ones_keep_their_files(
     # usual input, not the error; an error routed to the script alone stays the script's.
     (problem_dir / "authoring" / "tests_design.yaml").write_text("ideas: [x]\n", encoding="utf-8")
 
-    assert _routed(problem_dir) == {
+    assert _routed(spec, problem_dir) == {
         "tests_plan": [],
         "generators_draft": [],
         "test_script_draft": ["test 3: no -group"],
@@ -182,7 +182,7 @@ def test_report_is_outdated_for_every_step_once_the_validator_changes(
 
     (problem_dir / "validator.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
 
-    assert _routed(problem_dir) == {step: [] for step in REVISING_STEPS}
+    assert _routed(spec, problem_dir) == {step: [] for step in REVISING_STEPS}
 
 
 def test_report_carries_the_authors_comment(spec, problem_dir, monkeypatch):
@@ -194,7 +194,7 @@ def test_report_carries_the_authors_comment(spec, problem_dir, monkeypatch):
     report.write_text(f"# run_tests\n\n{COMMENT_MARKER}\nkeep the order\n", encoding="utf-8")
 
     found = TESTS_GATE.failed_report(
-        PROBLEM_ID, "test_script_draft", problems_dir=problem_dir.parent
+        PROBLEM_ID, spec, "test_script_draft", problems_dir=problem_dir.parent
     )
 
     assert found["comment"] == "keep the order"

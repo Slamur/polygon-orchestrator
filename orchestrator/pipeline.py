@@ -51,6 +51,7 @@ from orchestrator.problem_paths import (
 )
 from orchestrator.references import SpecReferenceError
 from orchestrator.spec import SpecValidationError, load_problem_spec
+from orchestrator.step_inputs import ARTIFACT_PRODUCERS, step_dependencies, upstream_artifacts_of
 from orchestrator.step_order import (
     ADOPTED_STEPS,
     CHECKER_TESTS_GATE_STEP,
@@ -59,11 +60,9 @@ from orchestrator.step_order import (
     LLM_STEPS,
     MECHANICAL_STEPS,
     ON_DEMAND_STEPS,
-    SOLUTION_STAGES,
     STEP_ORDER,
     SURVIVOR_RECHECK_STEPS,
     SURVIVORS_STEP,
-    TESTS_GATE_STEP,
     VALIDATOR_TESTS_GATE_STEP,
     VALIDATOR_TESTS_STEP,
 )
@@ -87,7 +86,6 @@ from orchestrator.steps import (
 from orchestrator.steps.base import (
     CHECK_REVISIONS,
     CONFLICTS_REPORT,
-    CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
     PROMPTS_DIR,
     TEMPLATES_DIR,
@@ -95,10 +93,9 @@ from orchestrator.steps.base import (
     StepUncertainError,
 )
 from orchestrator.steps.checker_tests_check import CHECKER_TESTS_GATE
-from orchestrator.steps.solutions import GATES, SOLUTION_STEPS, STAGES
-from orchestrator.steps.solutions_check import STATUS_FAILED as GATE_FAILED
-from orchestrator.steps.solutions_check import GateFailedError
-from orchestrator.steps.tests_check import REVISING_STEPS as TESTS_REVISING_STEPS
+from orchestrator.steps.gates import STATUS_FAILED as GATE_FAILED
+from orchestrator.steps.gates import GateFailedError
+from orchestrator.steps.solutions import SOLUTION_STEPS
 from orchestrator.steps.tests_check import TESTS_GATE
 from orchestrator.steps.validator_tests_check import VALIDATOR_TESTS_GATE
 
@@ -130,63 +127,8 @@ _STEP_MODULES: dict[str, ModuleType | Any] = {
 }
 _STEP_MODULES = {name: _STEP_MODULES[name] for name in LLM_STEPS}
 
-# The steps' artifacts that the following steps get as upstream input (see
-# CLAUDE.md, "Caching by spec hash"): source step -> the artifact name
-# (the file — the source's `primary_artifact_path`) and step -> which of them it needs.
-_UPSTREAM_PRODUCERS: dict[str, str] = {
-    "constraints_pick": CONSTRAINTS_ARTIFACT,
-    # It rewrites the author's values in the file.
-    "constraints_from_spec": CONSTRAINTS_ARTIFACT,
-    "tests_plan": tests_plan.TESTS_DESIGN_ARTIFACT,
-    "tests_plan_from_design": tests_plan.TESTS_PLAN_ARTIFACT,
-    # It extends the design: the steps after it read the extended one.
-    "tests_survivors": tests_plan.TESTS_DESIGN_ARTIFACT,
-}
-_STEP_UPSTREAM: dict[str, tuple[str, ...]] = {
-    "constraints_from_spec": ("constraints_pick",),
-    "limits_from_constraints": ("constraints_pick",),
-    "scoring_table": ("constraints_pick",),
-    "tests_plan": ("constraints_pick",),
-    "tests_plan_from_design": ("constraints_pick", "tests_plan"),
-    "generators_draft": ("constraints_pick", "tests_plan_from_design"),
-    "test_script_draft": ("constraints_pick", "tests_plan_from_design"),
-    **{stage.STEP_NAME: ("constraints_pick",) for stage in STAGES.values()},
-    VALIDATOR_TESTS_STEP: ("constraints_pick",),
-    CHECKER_TESTS_STEP: ("constraints_pick",),
-    "tests_survivors": ("constraints_pick",),
-}
-
-# A step -> the steps whose files are its input, directly: for the forecast of `llm status`
-# (`cascade.py`). Besides the artifacts above — a file of another step that the step reads
-# itself (`load_inputs`), and the other steps that write the same artifact. The local runs
-# aren't here: they read almost everything and call no model.
-STEP_DEPENDENCIES: dict[str, tuple[str, ...]] = {
-    step: tuple(
-        producer
-        for producer, name in _UPSTREAM_PRODUCERS.items()
-        if name in {_UPSTREAM_PRODUCERS[source] for source in sources}
-        and STEP_ORDER.index(producer) < STEP_ORDER.index(step)
-    )
-    for step, sources in _STEP_UPSTREAM.items()
-}
-# Only these steps hash what `constraints_from_spec` writes (`test_groups.GROUP_SCORING_FIELDS`,
-# the dependencies of the groups).
-_SCORING_STEPS = frozenset(
-    {
-        "scoring_table",
-        "tests_plan",
-        "tests_plan_from_design",
-        "test_script_draft",
-        SURVIVORS_STEP,
-    }
-)
-STEP_DEPENDENCIES = {
-    step: tuple(s for s in sources if s != "constraints_from_spec" or step in _SCORING_STEPS)
-    for step, sources in STEP_DEPENDENCIES.items()
-}
-STEP_DEPENDENCIES["scoring_table"] += ("statement_draft",)
-STEP_DEPENDENCIES["solutions_ok"] += ("solutions_main",)
-STEP_DEPENDENCIES[SURVIVORS_STEP] += ("solutions_slow", "solutions_wrong", "solutions_groups")
+# A step -> the steps whose files are its input (`step_inputs.py`).
+STEP_DEPENDENCIES: dict[str, tuple[str, ...]] = step_dependencies()
 
 # StepOutcome.status statuses:
 OUTCOME_CACHE_HIT = "cache_hit"
@@ -200,7 +142,7 @@ OUTCOME_NO_PENDING = "no_pending_response"
 # A local run of solutions (`GATE_STEPS`) found solutions that don't behave as named.
 OUTCOME_FAILED = "failed"
 # Not a step: the steps after `tests_survivors` run again (`_survivor_rounds`), or the steps
-# a failed local run reported on revise with its report (`_revising_steps`).
+# a failed local run reported on revise with its report (`gates.LocalRun.revising_steps`).
 OUTCOME_RECHECK = "recheck"
 
 # Not a step: the `StepOutcome.step_name` of the check before the first step
@@ -337,7 +279,7 @@ def _load_upstream(
     *,
     tutorial_refs: list[str] | None = None,
 ) -> None:
-    """Picks up from disk the step's upstream artifacts (`_STEP_UPSTREAM`)
+    """Picks up from disk the step's upstream artifacts (`step_inputs.ARTIFACT_PRODUCERS`)
     that aren't in `upstream_artifacts` yet: the source step didn't run in this
     run (only --step or skipped by the cache). For `tutorial_draft` — the
     files of its input (`tutorial_draft.read_inputs`); `tutorial_refs` — the solutions
@@ -357,11 +299,10 @@ def _load_upstream(
         upstream_artifacts[tutorial_draft.INPUTS_KEY] = tutorial_draft.read_inputs(
             problem_id, tutorial_refs, language=spec.language, problems_dir=problems_dir
         )
-    for producer in _STEP_UPSTREAM.get(step_name, ()):
-        name = _UPSTREAM_PRODUCERS[producer]
+    for name in upstream_artifacts_of(step_name):
         if name in upstream_artifacts:
             continue
-        path = _STEP_MODULES[producer].primary_artifact_path(
+        path = _STEP_MODULES[ARTIFACT_PRODUCERS[name][0]].primary_artifact_path(
             problem_id, spec, problems_dir=problems_dir
         )
         if path.exists():
@@ -376,8 +317,9 @@ def _load_upstream(
 
 def _remember_upstream(step_name: str, path: Path, upstream_artifacts: dict[str, Any]) -> None:
     """After the source step — its artifact, as it is on disk now."""
-    if step_name in _UPSTREAM_PRODUCERS and path.exists():
-        upstream_artifacts[_UPSTREAM_PRODUCERS[step_name]] = path.read_text(encoding="utf-8")
+    for name, producers in ARTIFACT_PRODUCERS.items():
+        if step_name in producers and path.exists():
+            upstream_artifacts[name] = path.read_text(encoding="utf-8")
 
 
 def _compute_step_hashes(
@@ -791,7 +733,7 @@ def run_pipeline(
     --revise-attempts`; nothing with `apply_pending`): a response that fails its step's
     check is requested again up to that many times per call (`base.CHECK_REVISIONS`); without
     `only_step`, a failed local run (`GATE_STEPS`) — up to that many times per local run —
-    makes the steps it reported on revise with its report (`_revising_steps`), and the
+    makes the steps it reported on revise with its report (`gates.LocalRun.revising_steps`), and the
     pipeline goes on from the first of them.
 
     It stops (without raising an exception) at the first `StepUncertainError` —
@@ -1068,7 +1010,9 @@ def run_pipeline(
             used = gate_revisions.get(failed.step_name, 0)
             if used >= revise_attempts:
                 return False
-            to_revise = _revising_steps(failed.step_name, problem_id, spec, problems_dir)
+            to_revise = _STEP_MODULES[failed.step_name].revising_steps(
+                problem_id, spec, problems_dir=problems_dir
+            )
             if not to_revise:
                 return False
             gate_revisions[failed.step_name] = used + 1
@@ -1095,35 +1039,6 @@ def run_pipeline(
     finally:
         CHECK_REVISIONS.reset(token)
     return result
-
-
-def _revising_steps(gate_step: str, problem_id: str, spec: Any, problems_dir: Path) -> list[str]:
-    """The steps the failed local run `gate_step` reported on — those that revise with its
-    report on their next run: for `run_tests` — the test steps its errors are routed to, for
-    a solution stage's run — the stage, if it failed on the stage's solutions, for
-    `run_checker_tests` — `checker_tests`, for `run_validator_tests` — `validator_tests`, if
-    it failed on their tests."""
-    for gate_name, gate, step in (
-        (CHECKER_TESTS_GATE_STEP, CHECKER_TESTS_GATE, CHECKER_TESTS_STEP),
-        (VALIDATOR_TESTS_GATE_STEP, VALIDATOR_TESTS_GATE, VALIDATOR_TESTS_STEP),
-    ):
-        if gate_step == gate_name:
-            report = gate.failed_report(problem_id, spec, problems_dir=problems_dir)
-            return [step] if report is not None else []
-    if gate_step == TESTS_GATE_STEP:
-        return [
-            step
-            for step in TESTS_REVISING_STEPS
-            if TESTS_GATE.failed_report(problem_id, step, problems_dir=problems_dir) is not None
-        ]
-    stage = next((s for s, gate in SOLUTION_STAGES.items() if gate == gate_step), None)
-    if stage is None:
-        return []
-    owned = STAGES[stage.removeprefix("solutions_")].owned(Path(problems_dir) / problem_id)
-    report = GATES[gate_step].failed_report(
-        problem_id, spec, list(owned), problems_dir=problems_dir
-    )
-    return [stage] if report is not None else []
 
 
 def _survivor_rounds(result: PipelineResult, run_steps, survivor_rounds: int) -> None:

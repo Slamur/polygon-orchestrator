@@ -96,6 +96,7 @@ from orchestrator.problem_paths import (
 )
 from orchestrator.resources import include_dirs, problem_resources_dir
 from orchestrator.statement_languages import DEFAULT_LANGUAGE
+from orchestrator.step_inputs import constraints_group_fields
 from orchestrator.step_order import prompt_dir_name
 from orchestrator.test_groups import GROUP_AUTHOR_FIELDS, TEST_GROUPS_KEY
 
@@ -325,6 +326,12 @@ def canonical_constraints(
     )
 
 
+def constraints_input(step_name: str, constraints_yaml: str) -> str:
+    """`canonical_constraints` with the values of the groups the step takes by
+    `step_inputs.STEP_INPUTS`."""
+    return canonical_constraints(constraints_yaml, group_fields=constraints_group_fields(step_name))
+
+
 def _with_text_keys(value: Any) -> Any:
     """Keys as strings: keys of different types (`1:` and `a:`) can't be sorted."""
     if isinstance(value, dict):
@@ -550,33 +557,6 @@ def statement_io_section(spec: Any, *, include_output_and_legend: bool) -> dict[
     else:
         section["sample_examples"] = [{"input": ex.input} for ex in statement.sample_examples]
     return section
-
-
-# The fields of the `statement` section (`statement_io_section`) that are context, not
-# input: the model sees them, but rephrasing the legend or adding an example doesn't change
-# what the code is written to — that is the format (CLAUDE.md, "Core principles").
-STATEMENT_CONTEXT_FIELDS = ("legend_sketch", "sample_examples")
-
-
-def input_sections(sections: dict[str, Any]) -> dict[str, Any]:
-    """The spec sections of a step's prompt without the statement's context fields — the
-    part that goes into the input hash."""
-    statement = {
-        key: value
-        for key, value in sections["statement"].items()
-        if key not in STATEMENT_CONTEXT_FIELDS
-    }
-    return {**sections, "statement": statement}
-
-
-def context_sections(sections: dict[str, Any]) -> dict[str, Any]:
-    """The rest of `input_sections`: the statement's context fields."""
-    statement = {
-        key: value
-        for key, value in sections["statement"].items()
-        if key in STATEMENT_CONTEXT_FIELDS
-    }
-    return {"statement": statement}
 
 
 def render_user_prompt(

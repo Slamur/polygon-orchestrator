@@ -34,6 +34,7 @@ from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import TESTS_DESIGN_FILENAME, authoring_path
 from orchestrator.references import reference_documents
 from orchestrator.spec import ProblemSpec, TestGroupHint
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -41,11 +42,9 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
-    canonical_constraints,
     check_artifact_names,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -61,7 +60,6 @@ from orchestrator.steps.tests_design import (
 )
 from orchestrator.steps.tests_design import parse_limits as parse_design_limits
 from orchestrator.steps.tests_plan import block_groups, each_test_counts, parse_tests_plan
-from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
 
 STEP_NAME = "tests_survivors"
 INPUTS_KEY = f"{STEP_NAME}: inputs"
@@ -144,28 +142,39 @@ def _build_context_sections(spec: ProblemSpec) -> dict[str, Any]:
     }
 
 
-def hash_inputs(
+def _seen_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: `constraints.yaml` without TL/ML, the code of
-    each survivor and their verdicts — not their times: those differ from run to run."""
-    constraints_yaml = canonical_constraints(
-        require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts),
-        group_fields=GROUP_AUTHOR_FIELDS,
-    )
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     inputs = _inputs(problem_id, upstream_artifacts)
-    upstream: dict[str, Any] = {CONSTRAINTS_ARTIFACT: constraints_yaml}
+    upstream: dict[str, Any] = {
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml)
+    }
     for survivor in inputs["survivors"]:
         upstream[f"{COVERS_PREFIX}{survivor['name']}"] = survivor["code"]
+    # The verdicts, not the times: those differ from run to run.
     upstream["survivors"] = [
         {"name": s["name"], "verdict": s["verdict"]}
         | ({"uncaught_groups": s["uncaught_groups"]} if s.get("uncaught_groups") else {})
         | ({"borderline": True} if s.get("borderline") else {})
         for s in inputs["survivors"]
     ]
-    return input_sections(_build_context_sections(spec)), upstream
+    for name, code in inputs["main"].items():
+        upstream[f"main solution: {name}"] = code
+    return _build_context_sections(spec), upstream
+
+
+def hash_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def context_inputs(
@@ -173,13 +182,9 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the legend, the examples'
-    input and the code of the main solution.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    main = _inputs(problem_id, upstream_artifacts)["main"]
-    return context_sections(_build_context_sections(spec)), {
-        f"{COVERS_PREFIX}{name}": code for name, code in main.items()
-    }
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def each_test_targets(plan: dict[str, Any], groups: list[TestGroupHint]) -> list[dict[str, Any]]:

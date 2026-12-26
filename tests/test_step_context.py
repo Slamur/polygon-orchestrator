@@ -17,7 +17,7 @@ from test_pipeline import (
 from orchestrator import pipeline
 from orchestrator.cache import compute_input_values
 from orchestrator.spec import load_problem_spec
-from orchestrator.steps import base, tests_survivors
+from orchestrator.steps import tests_survivors
 
 LEGEND = "There's a graph of cities"
 FORMAT = "Given an undirected weighted graph"
@@ -140,17 +140,6 @@ def test_validator_tests_read_only_the_validator_section(problems_dir):
     # A new group needs a VALID test, even if the validator has nothing special for it.
     _edit(problems_dir, constraints, "validator:\n", '  - {name: "3", points: 1}\nvalidator:\n')
     assert _parts(problems_dir, step)[0] != changed
-
-
-def test_input_and_context_split_the_whole_statement_section(problems_dir):
-    _write_pinned_problem(problems_dir, interactive=True)
-    spec = load_problem_spec("p1", problems_dir=problems_dir)
-    sections = {"statement": base.statement_io_section(spec, include_output_and_legend=True)}
-    parts = [
-        set(split(sections)["statement"]) for split in (base.input_sections, base.context_sections)
-    ]
-    assert parts[0] | parts[1] == set(sections["statement"])
-    assert not parts[0] & parts[1]
 
 
 @pytest.fixture

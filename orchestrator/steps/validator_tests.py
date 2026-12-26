@@ -35,6 +35,7 @@ from orchestrator.checks.validator_tests import (
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.polygon.sync import VALIDATOR_FILENAME
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -43,15 +44,14 @@ from orchestrator.steps.base import (
     MissingArtifactsError,
     StepResult,
     StepRevision,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
     existing_artifacts,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
 )
+from orchestrator.steps.gates import forced_rerun
 from orchestrator.steps.validator_tests_check import VALIDATOR_TESTS_GATE
 from orchestrator.test_groups import TestGroupsError, parse_test_groups
 
@@ -70,7 +70,9 @@ def load_inputs(
     path = Path(problems_dir) / problem_id / VALIDATOR_FILENAME
     return {
         _VALIDATOR_KEY: path.read_text(encoding="utf-8") if path.is_file() else None,
-        _RUN_KEY: VALIDATOR_TESTS_GATE.failed_report(problem_id, spec, problems_dir=problems_dir),
+        _RUN_KEY: VALIDATOR_TESTS_GATE.failed_report(
+            problem_id, spec, STEP_NAME, problems_dir=problems_dir
+        ),
     }
 
 
@@ -84,22 +86,40 @@ def _inputs(problem_id: str, upstream_artifacts: dict[str, Any] | None) -> dict[
     return inputs
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    return _statement_sections(spec), {
+        f"{CONSTRAINTS_ARTIFACT}: validator": _validator_section(constraints_yaml),
+        # Each group needs a `VALID` test, also one the section doesn't mention.
+        f"{CONSTRAINTS_ARTIFACT}: group names": group_names(constraints_yaml),
+        VALIDATOR_FILENAME: _inputs(problem_id, upstream_artifacts)[_VALIDATOR_KEY],
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml),
+    }
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: the statement's input format; the `validator`
-    section of `constraints.yaml` (what the validator checks) and the names of the test
-    groups (each needs a `VALID` test, also one the section doesn't mention). The
-    validator's code isn't part of it: the local run catches a mismatch with the tests. Nor
-    is the local run's report (see `forced_rerun_reason`)."""
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    _inputs(problem_id, upstream_artifacts)
-    return input_sections(_statement_sections(spec)), {
-        f"{CONSTRAINTS_ARTIFACT}: validator": _validator_section(constraints_yaml),
-        f"{CONSTRAINTS_ARTIFACT}: group names": group_names(constraints_yaml),
-    }
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def _statement_sections(spec: ProblemSpec) -> dict[str, Any]:
@@ -116,21 +136,6 @@ def _validator_section(constraints_yaml: str) -> Any:
     return data.get("validator") if isinstance(data, dict) else constraints_yaml
 
 
-def context_inputs(
-    problem_id: str,
-    spec: ProblemSpec,
-    upstream_artifacts: dict[str, Any] | None = None,
-) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input,
-    the validator's code and the whole `constraints.yaml` without TL/ML.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    return context_sections(_statement_sections(spec)), {
-        VALIDATOR_FILENAME: _inputs(problem_id, upstream_artifacts)[_VALIDATOR_KEY],
-        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml),
-    }
-
-
 def compute_input_hash(
     problem_id: str,
     spec: ProblemSpec,
@@ -139,14 +144,11 @@ def compute_input_hash(
     return _cache_compute_input_hash(STEP_NAME, *hash_inputs(problem_id, spec, upstream_artifacts))
 
 
-def forced_rerun_reason(
-    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
-) -> str | None:
-    return VALIDATOR_TESTS_GATE.revision_reason(_run_report(upstream_artifacts))
-
-
 def _run_report(upstream_artifacts: dict[str, Any] | None) -> dict[str, Any] | None:
     return ((upstream_artifacts or {}).get(INPUTS_KEY) or {}).get(_RUN_KEY)
+
+
+forced_rerun_reason = forced_rerun(VALIDATOR_TESTS_GATE, _run_report)
 
 
 def extra_context_documents(

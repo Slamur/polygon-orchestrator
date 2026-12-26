@@ -21,6 +21,7 @@ from orchestrator.statement_languages import (
     STATEMENT_DIRNAME,
     language_name,
 )
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     INTERACTIVE_RULES,
     PROBLEMS_DIR,
@@ -268,7 +269,7 @@ def hash_inputs(
     """What goes into the step's input hash: `(spec section, upstream artifacts)` —
     the shared source for `compute_input_hash` and the per-part hashes
     (`cache.compute_input_values`), so that they don't diverge."""
-    return _section_data(spec), None
+    return select_inputs(STEP_NAME, INPUT, _section_data(spec), None)
 
 
 def primary_artifact_path(
