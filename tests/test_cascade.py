@@ -35,19 +35,19 @@ def test_nothing_to_run_gives_no_forecast(problems_dir):
 
 
 def test_stale_design_may_reach_the_generators_and_the_script(problems_dir):
-    _edit_spec(problems_dir, 'script_style: "groups"', 'script_style: "flat"')
+    _edit_spec(problems_dir, "N = 1 (the minimal case)", "N = 2")
     forecast = _forecast(problems_dir)
 
-    # The script style is the script's own input too.
-    assert forecast.running == ["tests_plan", "test_script_draft"]
+    assert forecast.running == ["tests_plan"]
     assert forecast.possible == {
-        "tests_plan_from_design": ["tests_plan"],
-        "generators_draft": ["tests_plan"],
+        step: ["tests_plan"]
+        for step in ("tests_plan_from_design", "generators_draft", "test_script_draft")
     }
     assert forecast_lines(forecast) == [
-        "  model calls of the next 'llm generate': 2 medium; "
-        "up to 1 medium more if steps rewrite their files:",
-        "    generators_draft — may become stale if tests_plan rewrites its files",
+        "  model calls of the next 'llm generate': 1 medium; "
+        "up to 2 medium more if steps rewrite their files:",
+        "    generators_draft, test_script_draft — may become stale if tests_plan "
+        "rewrites its files",
     ]
 
 
@@ -108,7 +108,7 @@ def test_until_and_step_exclude_each_other(capsys):
 
 
 def test_status_prints_the_forecast(problems_dir, capsys):
-    _edit_spec(problems_dir, 'script_style: "groups"', 'script_style: "flat"')
+    _edit_spec(problems_dir, "N = 1 (the minimal case)", "N = 2")
     base = problems_dir.parent
     cli.main(["--base-dir", str(base), "problems/p1", "llm", "status"])
     assert "may become stale if tests_plan rewrites its files" in capsys.readouterr().out
