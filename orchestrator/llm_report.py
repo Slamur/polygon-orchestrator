@@ -29,7 +29,7 @@ from orchestrator.steps.base import CONFLICTS_REPORT
 # `pipeline.OUTCOME_FAILED` (the pipeline isn't imported here).
 GATE_FAILED_OUTCOME = "failed"
 # The line of a failed local run's report after which the author writes a comment for
-# the model (`steps.solutions_check.read_author_comment`).
+# the model (`steps.gates.read_author_comment`).
 COMMENT_MARKER = (
     "<!-- Write below what the model should know when it revises the solutions; "
     "the next 'llm generate' passes it together with this report. -->"

@@ -23,6 +23,7 @@ from orchestrator.cache import compute_input_values
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.references import reference_documents
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -32,15 +33,15 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     artifact_filename,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
     directory_artifacts,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
 )
+from orchestrator.steps.gates import forced_rerun
+from orchestrator.steps.tests_check import TESTS_GATE
 from orchestrator.steps.tests_plan import (
     TESTS_PLAN_ARTIFACT,
     dump_plan_part,
@@ -61,26 +62,28 @@ def _plan_key(name: str) -> str:
     return f"{TESTS_PLAN_ARTIFACT}: {name}"
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+    plan = load_tests_plan(STEP_NAME, problem_id, upstream_artifacts)
+    upstream = {CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml)}
+    for generator in plan_generators(plan):
+        upstream[_plan_key(generator["name"])] = dump_plan_part(generator)
+    return _statement_sections(spec), upstream
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: the input format from `statement_draft`
-    (without the examples — context);
-    `constraints.yaml` without TL/ML (the input guarantees the
-    validator checks — the generator must respect them) and each generator of the plan
-    as a separate part."""
-    constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    plan = load_tests_plan(STEP_NAME, problem_id, upstream_artifacts)
-    upstream = {CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml)}
-    for generator in plan_generators(plan):
-        upstream[_plan_key(generator["name"])] = dump_plan_part(generator)
-    return input_sections(_statement_sections(spec)), upstream
-
-
-def _statement_sections(spec: ProblemSpec) -> dict[str, Any]:
-    return {"statement": statement_io_section(spec, include_output_and_legend=False)}
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def context_inputs(
@@ -88,35 +91,31 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    return context_sections(_statement_sections(spec)), None
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
+
+
+def _statement_sections(spec: ProblemSpec) -> dict[str, Any]:
+    return {"statement": statement_io_section(spec, include_output_and_legend=False)}
 
 
 # The errors of the last local tests (`run_tests`) that may come from this step's files:
 # while there are some, the step reruns to revise its files with them (`tests_check`).
-# `tests_check` is imported in the functions: through `local_tests` it imports the test steps.
 INPUTS_KEY = f"{STEP_NAME}: run_tests report"
 
 
 def load_inputs(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Any] | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.failed_report(problem_id, STEP_NAME, problems_dir=problems_dir)
-
-
-def forced_rerun_reason(
-    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
-) -> str | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.revision_reason(_tests_run(upstream_artifacts))
+    return TESTS_GATE.failed_report(problem_id, spec, STEP_NAME, problems_dir=problems_dir)
 
 
 def _tests_run(upstream_artifacts: dict[str, Any] | None) -> dict[str, Any] | None:
     return (upstream_artifacts or {}).get(INPUTS_KEY)
+
+
+forced_rerun_reason = forced_rerun(TESTS_GATE, _tests_run)
 
 
 def compute_input_hash(

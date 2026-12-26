@@ -37,6 +37,7 @@ from orchestrator.limits import (
 )
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -77,9 +78,12 @@ def hash_inputs(
         raise LimitsError(
             f"Step '{STEP_NAME}' for '{problem_id}': TL/ML in {CONSTRAINTS_ARTIFACT}: {exc}"
         ) from exc
-    return None, {
-        _LIMITS_INPUT: {"time_limit_ms": time_limit_ms, "memory_limit_mb": memory_limit_mb}
-    }
+    return select_inputs(
+        STEP_NAME,
+        INPUT,
+        None,
+        {_LIMITS_INPUT: {"time_limit_ms": time_limit_ms, "memory_limit_mb": memory_limit_mb}},
+    )
 
 
 def compute_input_hash(

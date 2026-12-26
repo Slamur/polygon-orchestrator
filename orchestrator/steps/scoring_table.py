@@ -38,6 +38,7 @@ from orchestrator.scoring_table import (
 )
 from orchestrator.spec import ProblemSpec
 from orchestrator.statement_languages import STATEMENT_DIRNAME
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -51,7 +52,7 @@ from orchestrator.steps.base import (
     existing_artifacts,
     require_constraints_yaml,
 )
-from orchestrator.steps.solutions_check import load_run_report
+from orchestrator.steps.gates import load_run_report
 from orchestrator.steps.tests_check import GROUP_COUNTS_KEY
 from orchestrator.steps.tests_check import STEP_NAME as TESTS_STEP
 from orchestrator.test_groups import TestGroupsError, load_test_groups, parse_test_groups
@@ -137,11 +138,16 @@ def hash_inputs(
         }
         for group in _groups(problem_id, upstream_artifacts)
     ]
-    return {"language": spec.language}, {
-        _GROUPS_INPUT: groups,
-        _TEXTS_INPUT: inputs["texts"],
-        _COUNTS_INPUT: inputs["counts"],
-    }
+    return select_inputs(
+        STEP_NAME,
+        INPUT,
+        {"language": spec.language},
+        {
+            _GROUPS_INPUT: groups,
+            _TEXTS_INPUT: inputs["texts"],
+            _COUNTS_INPUT: inputs["counts"],
+        },
+    )
 
 
 def compute_input_hash(

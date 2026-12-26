@@ -273,7 +273,7 @@ def test_step_that_becomes_relevant_during_the_run_stops_there(upgraded, monkeyp
     original = type(gate).run_step
 
     def run_step(self, *args, **kwargs):
-        ran.append(self.step_name)
+        ran.append(self.STEP_NAME)
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(type(gate), "run_step", run_step)

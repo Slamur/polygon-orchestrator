@@ -27,6 +27,7 @@ from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import TEST_SCRIPT_FILENAME
 from orchestrator.references import reference_documents
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -36,12 +37,14 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     artifact_filename,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
     existing_artifacts,
     require_constraints_yaml,
     run_generative_step,
 )
+from orchestrator.steps.gates import forced_rerun
+from orchestrator.steps.tests_check import TESTS_GATE
 from orchestrator.steps.tests_plan import (
     TESTS_PLAN_ARTIFACT,
     dump_plan_part,
@@ -49,7 +52,6 @@ from orchestrator.steps.tests_plan import (
     plan_generators,
 )
 from orchestrator.test_groups import (
-    GROUP_AUTHOR_FIELDS,
     TestGroupsError,
     group_marker,
     parse_test_groups,
@@ -205,50 +207,48 @@ def _generator_signatures(plan: dict[str, Any]) -> list[dict[str, Any]]:
     return [{key: generator.get(key) for key in keys} for generator in plan_generators(plan)]
 
 
-def hash_inputs(
+def _seen_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: `generation.script_style`;
-    `constraints.yaml` without TL/ML (the script's limits and groups), from the plan —
-    `constants`, `tests` and the generator signatures (`_generator_signatures`)."""
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     plan = load_tests_plan(STEP_NAME, problem_id, upstream_artifacts)
     return {"generation": {"script_style": spec.generation.script_style}}, {
-        CONSTRAINTS_ARTIFACT: canonical_constraints(
-            constraints_yaml, group_fields=GROUP_AUTHOR_FIELDS
-        ),
+        CONSTRAINTS_ARTIFACT: constraints_input(STEP_NAME, constraints_yaml),
         f"{TESTS_PLAN_ARTIFACT}: generators": dump_plan_part(_generator_signatures(plan)),
         f"{TESTS_PLAN_ARTIFACT}: constants": dump_plan_part(plan.get("constants") or []),
         f"{TESTS_PLAN_ARTIFACT}: tests": dump_plan_part(plan.get("tests")),
     }
 
 
+def hash_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
+
+
 # The errors of the last local tests (`run_tests`) that may come from this step's files:
 # while there are some, the step reruns to revise its files with them (`tests_check`).
-# `tests_check` is imported in the functions: through `local_tests` it imports the test steps.
 INPUTS_KEY = f"{STEP_NAME}: run_tests report"
 
 
 def load_inputs(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Any] | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.failed_report(problem_id, STEP_NAME, problems_dir=problems_dir)
-
-
-def forced_rerun_reason(
-    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
-) -> str | None:
-    from orchestrator.steps.tests_check import TESTS_GATE
-
-    return TESTS_GATE.revision_reason(_tests_run(upstream_artifacts))
+    return TESTS_GATE.failed_report(problem_id, spec, STEP_NAME, problems_dir=problems_dir)
 
 
 def _tests_run(upstream_artifacts: dict[str, Any] | None) -> dict[str, Any] | None:
     return (upstream_artifacts or {}).get(INPUTS_KEY)
+
+
+forced_rerun_reason = forced_rerun(TESTS_GATE, _tests_run)
 
 
 def compute_input_hash(

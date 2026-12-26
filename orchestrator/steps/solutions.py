@@ -54,6 +54,7 @@ from orchestrator.spec import (
     parse_wrong_approach,
     split_solution_stem,
 )
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.step_order import SOLUTION_STAGES
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
@@ -64,11 +65,9 @@ from orchestrator.steps.base import (
     StepResult,
     StepRevision,
     artifact_filename,
-    canonical_constraints,
+    constraints_input,
     constraints_without_limits,
-    context_sections,
     directory_artifacts,
-    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -339,7 +338,7 @@ class Stage:
             if self.key in ("slow", "wrong"):
                 references.update(STAGES["ok"].owned(problem_dir))
         report = self.gate.failed_report(
-            problem_id, spec, list(self.owned(problem_dir)), problems_dir=problems_dir
+            problem_id, spec, self.STEP_NAME, problems_dir=problems_dir
         )
         inputs: dict[str, Any] = {
             "references": {
@@ -377,36 +376,39 @@ class Stage:
             )
         return upstream_artifacts[self.INPUTS_KEY]
 
+    def _seen_inputs(
+        self,
+        problem_id: str,
+        spec: ProblemSpec,
+        upstream_artifacts: dict[str, Any] | None = None,
+    ) -> tuple[Any, dict[str, Any] | None]:
+        """Everything the stage sees, by parts: which of them are input and which context —
+        `step_inputs.STEP_INPUTS`. Only `ok` has the code it builds on as input: it translates
+        the main solution; the later stages' local runs check the result."""
+        if spec.solutions is None:
+            raise ValueError(
+                f"Step '{self.STEP_NAME}' for '{problem_id}': {_SOLUTIONS_SECTION_SKIP}"
+            )
+        constraints_yaml = require_constraints_yaml(self.STEP_NAME, problem_id, upstream_artifacts)
+        inputs = self._inputs(problem_id, upstream_artifacts)
+        upstream = {
+            CONSTRAINTS_ARTIFACT: constraints_input(self.STEP_NAME, constraints_yaml),
+            **{f"{SOLUTIONS_SUBDIR}/{name}": code for name, code in inputs["references"].items()},
+        }
+        if self.key == "groups":
+            upstream["group results"] = inputs["group_results"]
+        return self._section(spec), upstream
+
     def hash_inputs(
         self,
         problem_id: str,
         spec: ProblemSpec,
         upstream_artifacts: dict[str, Any] | None = None,
     ) -> tuple[Any, dict[str, Any] | None]:
-        """What goes into the step's input hash: `(spec section, upstream artifacts)` —
-        `constraints.yaml` without TL/ML (tuning the TL doesn't invalidate the solutions);
-        for `ok` — also the code of the main solution, which it translates into the other
-        languages (the later stages only see the code they build on, `context_inputs`: their
-        local runs check the result). The report of the local run isn't part of it (see
-        `forced_rerun_reason`)."""
-        if spec.solutions is None:
-            raise ValueError(
-                f"Step '{self.STEP_NAME}' for '{problem_id}': {_SOLUTIONS_SECTION_SKIP}"
-            )
-        constraints_yaml = canonical_constraints(
-            require_constraints_yaml(self.STEP_NAME, problem_id, upstream_artifacts)
+        """The step's input, `(spec section, upstream artifacts)`."""
+        return select_inputs(
+            self.STEP_NAME, INPUT, *self._seen_inputs(problem_id, spec, upstream_artifacts)
         )
-        upstream = {CONSTRAINTS_ARTIFACT: constraints_yaml}
-        references = self._reference_parts(problem_id, upstream_artifacts)
-        if self.key == "ok":
-            upstream.update(references)
-        return input_sections(self._section(spec)), upstream
-
-    def _reference_parts(
-        self, problem_id: str, upstream_artifacts: dict[str, Any] | None
-    ) -> dict[str, str]:
-        references = self._inputs(problem_id, upstream_artifacts)["references"]
-        return {f"{SOLUTIONS_SUBDIR}/{name}": code for name, code in references.items()}
 
     def context_inputs(
         self,
@@ -414,18 +416,11 @@ class Stage:
         spec: ProblemSpec,
         upstream_artifacts: dict[str, Any] | None = None,
     ) -> tuple[Any, dict[str, Any] | None]:
-        """What the model sees besides the input, in the form of `hash_inputs`: the legend,
-        the examples, except for `ok` — the code of the solutions the stage builds on, and for
-        `groups` — how each solution did on each group: a borderline time verdict or a new
-        test changes these results, but not which groups a solution is looked for. A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-        references = (
-            {} if self.key == "ok" else self._reference_parts(problem_id, upstream_artifacts)
+        """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+        doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+        return select_inputs(
+            self.STEP_NAME, CONTEXT, *self._seen_inputs(problem_id, spec, upstream_artifacts)
         )
-        if self.key == "groups":
-            references["group results"] = self._inputs(problem_id, upstream_artifacts)[
-                "group_results"
-            ]
-        return context_sections(self._section(spec)), references
 
     def compute_input_hash(
         self,
@@ -445,14 +440,7 @@ class Stage:
     ) -> str | None:
         """Why the stage reruns even with a valid cache: its local run failed on its
         solutions, and nothing the run read has changed since."""
-        report = self._inputs(problem_id, upstream_artifacts)["local_run"]
-        if report is None:
-            return None
-        names = ", ".join(failure["name"] for failure in report["failures"])
-        return (
-            f"the local run '{self.gate.step_name}' failed on {names} — revising with its "
-            f"report ({report['report']})"
-        )
+        return self.gate.revision_reason(self._inputs(problem_id, upstream_artifacts)["local_run"])
 
     # --- files ---------------------------------------------------------------------
 
@@ -613,8 +601,9 @@ def _groups_skip_detail(problem_id: str | None, problems_dir: Path) -> str | Non
 STAGES: dict[str, Stage] = {key: Stage(key) for key in ("main", "ok", "slow", "wrong", "groups")}
 GATES: dict[str, Gate] = {
     gate: Gate(
-        step_name=gate,
-        stage_step=stage,
+        gate,
+        stage,
+        owned=STAGES[stage.removeprefix("solutions_")].owned,
         judged=STAGES[stage.removeprefix("solutions_")].judged,
         skip=STAGES[stage.removeprefix("solutions_")].skip_detail,
     )

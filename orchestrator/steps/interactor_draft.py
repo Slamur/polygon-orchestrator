@@ -12,15 +12,14 @@ from orchestrator.cache import compute_input_values
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.references import reference_documents
 from orchestrator.spec import SPEC_REFERENCES_FIELD, ProblemSpec
+from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     PROBLEMS_DIR,
     PROMPTS_DIR,
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
-    context_sections,
     existing_artifacts,
-    input_sections,
     run_generative_step,
 )
 
@@ -71,16 +70,24 @@ def compute_input_hash(
     return _cache_compute_input_hash(STEP_NAME, *hash_inputs(problem_id, spec, upstream_artifacts))
 
 
+def _seen_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """Everything the step sees, by parts: which of them are input and which context —
+    `step_inputs.STEP_INPUTS`."""
+    _require_interactive(problem_id, spec)
+    return _build_context_sections(spec), None
+
+
 def hash_inputs(
     problem_id: str,
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What goes into the step's input hash: `(spec sections, upstream artifacts)` —
-    the shared source for `compute_input_hash` and the per-part hashes
-    (`cache.compute_input_values`), so that they don't diverge."""
-    _require_interactive(problem_id, spec)
-    return input_sections(_build_context_sections(spec)), None
+    """The step's input, `(spec section, upstream artifacts)`."""
+    return select_inputs(STEP_NAME, INPUT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def context_inputs(
@@ -88,9 +95,9 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    return context_sections(_build_context_sections(spec)), None
+    """What the model sees besides the input, in the form of `hash_inputs`: a change of it
+    doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return select_inputs(STEP_NAME, CONTEXT, *_seen_inputs(problem_id, spec, upstream_artifacts))
 
 
 def primary_artifact_path(

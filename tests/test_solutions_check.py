@@ -10,13 +10,13 @@ from orchestrator.checks.solutions_run import TestOutcome as Outcome
 from orchestrator.llm_report import COMMENT_MARKER
 from orchestrator.spec import load_spec
 from orchestrator.steps import solutions_check
-from orchestrator.steps.solutions import GATES, STAGES
-from orchestrator.steps.solutions_check import (
+from orchestrator.steps.gates import (
     STATUS_FAILED,
     GateFailedError,
     load_run_report,
     read_author_comment,
 )
+from orchestrator.steps.solutions import GATES, STAGES
 
 REPO_ROOT = Path(__file__).parent.parent
 TEMPLATES_DIR = REPO_ROOT / "templates"
@@ -103,18 +103,20 @@ def test_failed_run_raises_and_its_report_stays_current_until_an_input_changes(
     report = load_run_report(PROBLEM_ID, "run_main", problems_dir=problem_dir.parent)
     assert [f["name"] for f in report["failures"]] == [MAIN_NAME]
 
-    current = RUN_MAIN.failed_report(PROBLEM_ID, spec, [MAIN_NAME], problems_dir=problem_dir.parent)
+    current = RUN_MAIN.failed_report(
+        PROBLEM_ID, spec, "solutions_main", problems_dir=problem_dir.parent
+    )
     assert current["failures"][0]["unexpected"][0]["verdict"] == "RE"
     assert current["report"] == "llm_reports/run_main.md"
     assert (
-        RUN_MAIN.failed_report(PROBLEM_ID, spec, ["other.py"], problems_dir=problem_dir.parent)
+        RUN_MAIN.failed_report(PROBLEM_ID, spec, "solutions_ok", problems_dir=problem_dir.parent)
         is None
     )
 
     # A test-script edit is an input of the run too: the report is outdated.
     (problem_dir / "test_script").write_text("gen_rand -n=6 > $\n", encoding="utf-8")
     assert (
-        RUN_MAIN.failed_report(PROBLEM_ID, spec, [MAIN_NAME], problems_dir=problem_dir.parent)
+        RUN_MAIN.failed_report(PROBLEM_ID, spec, "solutions_main", problems_dir=problem_dir.parent)
         is None
     )
 
@@ -147,7 +149,7 @@ def test_problem_errors_fail_the_run_but_are_not_given_to_the_stage(spec, proble
 
     assert [n["kind"] for n in exc_info.value.notes] == ["error"]
     assert (
-        RUN_MAIN.failed_report(PROBLEM_ID, spec, [MAIN_NAME], problems_dir=problem_dir.parent)
+        RUN_MAIN.failed_report(PROBLEM_ID, spec, "solutions_main", problems_dir=problem_dir.parent)
         is None
     )
 
@@ -228,7 +230,9 @@ def test_group_mismatch_with_the_spec_item_fails_the_run(spec, problem_dir, monk
 
     failed = [n for n in exc_info.value.notes if n["kind"] == "failed"]
     assert failed[0]["explanation"] == mismatch
-    current = RUN_MAIN.failed_report(PROBLEM_ID, spec, [MAIN_NAME], problems_dir=problem_dir.parent)
+    current = RUN_MAIN.failed_report(
+        PROBLEM_ID, spec, "solutions_main", problems_dir=problem_dir.parent
+    )
     assert current["failures"][0]["group_mismatches"] == [mismatch]
 
 

@@ -174,6 +174,7 @@ the user can see it) in the same PR.
 │   ├── cli.py                       # parser and Tab completion; NO heavy imports (the shell runs it on every Tab)
 │   ├── cli_commands.py              # command implementations, imported from cli.py lazily
 │   ├── step_order.py                # step orders without importing the steps themselves
+│   ├── step_inputs.py               # what every step takes: input and context, one table
 │   ├── problem_paths.py, drafts.py, statement_languages.py, resources.py, contests.py  # no heavy imports
 │   ├── spec.py, spec_from_draft.py, spec_critic.py, references.py, limits.py, test_groups.py,
 │   │   author_constraints.py,

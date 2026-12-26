@@ -5,6 +5,8 @@ paths:
   - "orchestrator/pipeline.py"
   - "orchestrator/cache.py"
   - "orchestrator/step_order.py"
+  - "orchestrator/step_inputs.py"
+  - "orchestrator/steps/gates.py"
   - "orchestrator/llm_report.py"
   - "prompts/revise.md.j2"
   - "prompts/missing_artifacts.md.j2"
@@ -14,6 +16,7 @@ paths:
   - "tests/test_step_revision.py"
   - "tests/test_pipeline.py"
   - "tests/test_cache.py"
+  - "tests/test_step_inputs.py"
   - "tests/test_llm_report.py"
   - "tests/test_prompts_doc_sync.py"
 ---
@@ -36,9 +39,9 @@ hash" below.
 
 **Input and context.** What the model sees in a step is split in two:
 
-- **input** (the step's `hash_inputs`) — what changes the step's decision: it is hashed, and
+- **input** (`input` in the table below) — what changes the step's decision: it is hashed, and
   a change reruns the step;
-- **context** (the step's `context_inputs`, the current files, the report of a failed local
+- **context** (`context` in the table, the current files, the report of a failed local
   run) — the model sees it, but a change of it doesn't rerun the step.
 
 Where a result has a mechanical check (a local run), the rerun is caused by the failing run,
@@ -47,7 +50,7 @@ so rephrasing the legend or editing a comment in the main solution reran most of
 pipeline. What is context:
 
 - `legend_sketch` and `sample_examples` — for every step except `statement_draft`, which
-  writes text and example files from them (`base.STATEMENT_CONTEXT_FIELDS`), and
+  writes text and example files from them, and
   `tutorial_draft` (the examples; it runs only on request). The formats
   (`formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`) are
   input: the code is written to them. The local runs read the examples themselves, so a new
@@ -61,6 +64,43 @@ pipeline. What is context:
   (`.claude/rules/step-roles/2-constraints_pick.md`);
 - `validator.cpp` and `constraints.yaml` outside the `validator` section and the group
   names — for `validator_tests`; `checker.cpp` — for `checker_tests`.
+
+Which part is what is set in one table — `STEP_INPUTS` in `orchestrator/step_inputs.py`; a
+step's module only assembles the values of what it sees (`_seen_inputs`), and a part missing
+from the table is an error. The hash, the context, the "before → after" of revisions, the
+artifacts read from the previous steps, the files a local run reads and the forecast of `llm
+status` are built from it. The table below is generated from it (`python -m
+orchestrator.step_inputs`, a test compares them): the names are the parts of the cache entry,
+`*` — any rest of the name; `constraints.yaml` — by its values, without TL/ML, except for the
+local runs.
+
+<!-- step-inputs: begin -->
+| Step | Input | Context |
+|---|---|---|
+| `statement_draft` | `spec: legend_sketch`; `spec: formal_input_sketch`; `spec: formal_output_sketch`; `spec: interaction_sketch`; `spec: indexing`; `spec: sample_examples`; `spec: known_ambiguities`; `spec: preserve_legend_verbatim`; `spec: language` (if it isn't the default one); `spec: test_groups`; `spec: variables` | — |
+| `constraints_pick` | spec: constraints — `intended_complexity`, `complexity_reasoning`, `variables`, `special_guarantees`, `test_groups_needed`, `test_groups_hint`, `uncertain_points`; spec: statement — `formal_input_sketch`, `indexing` | spec: constraints — `time_limit_seconds`, `memory_limit_mb`, `test_groups_scoring`; spec: statement — `sample_examples` |
+| `constraints_from_spec` | spec: limits — `time_limit_seconds`, `memory_limit_mb`; `spec: groups.*` (dependencies, points and policies by group) | — |
+| `limits_from_constraints` | `constraints.yaml: limits` | — |
+| `validator_tests` | spec: statement — `formal_input_sketch`, `indexing`; `constraints.yaml: validator`; `constraints.yaml: group names` | spec: statement — `sample_examples`; `validator.cpp`; `constraints.yaml` |
+| `run_validator_tests` | `validator.cpp`; `validator_tests.yaml`; `authoring/constraints.yaml`; `resources/*` | — |
+| `tests_plan` | spec: generation — `generator_ideas`, `specific_test_ideas`, `script_style`; spec: solutions — `algorithm_hint`; spec: statement — `formal_input_sketch`, `indexing`; `constraints.yaml` (with the groups' dependencies, points, feedback_policy, points_policy) | spec: statement — `legend_sketch`, `sample_examples` |
+| `tests_plan_from_design` | `tests_design.yaml`; `constraints.yaml` (with the groups' dependencies, points, feedback_policy, points_policy); `spec: specific_test_ideas` (their number) | — |
+| `generators_draft` | spec: statement — `formal_input_sketch`, `indexing`; `constraints.yaml`; `tests_plan.yaml: *` (each generator by itself) | spec: statement — `sample_examples` |
+| `test_script_draft` | spec: generation — `script_style`; `constraints.yaml` (with the groups' dependencies, points, feedback_policy, points_policy); `tests_plan.yaml: constants`; `tests_plan.yaml: tests`; `tests_plan.yaml: generators` (their signatures) | — |
+| `run_tests` | `generators/*`; `test_script`; `validator.cpp`; `authoring/constraints.yaml` (with the groups' dependencies, points, feedback_policy, points_policy); `resources/*`; `statement/examples/*` | — |
+| `scoring_table` | `spec: language`; `constraints.yaml: test_groups` (with the groups' dependencies, points, feedback_policy, points_policy); `authoring/scoring.yaml`; `run_tests: tests per group` | — |
+| `checker_draft` | `spec` (`checker.custom_comparison_notes`) | — |
+| `interactor_draft` | spec: interactor — `behavior_notes`; spec: statement — `formal_input_sketch`, `indexing`, `interaction_sketch` | spec: statement — `sample_examples` |
+| `solutions_main` | spec: solutions — `language`, `algorithm_hint`; spec: constraints — `intended_complexity`; spec: statement — `formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`; `constraints.yaml` | spec: statement — `legend_sketch`, `sample_examples` |
+| `run_main`, `run_ok`, `run_slow`, `run_wrong`, `run_groups` | `spec: checker.*`; `spec: interactive`; `spec: sample_outputs`; `spec: known_wrong_approaches`; `spec: report_format` (the version of the run's report); `solutions/*`; `validator.cpp`; `checker.cpp`; `interactor.cpp`; `limits.yaml`; `test_script`; `authoring/constraints.yaml` (with the groups' dependencies); `resources/*`; `generators/*`; `statement/examples/*` | — |
+| `solutions_ok` | spec: solutions — `languages`, `main_language`, `alternative_approaches`, `algorithm_hint`; `solutions/*` (the main solution); spec: constraints — `intended_complexity`; spec: statement — `formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`; `constraints.yaml` | spec: statement — `legend_sketch`, `sample_examples` |
+| `checker_tests` | `spec: custom_comparison_notes`; spec: statement — `formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`; `constraints.yaml` | spec: statement — `legend_sketch`, `sample_examples`; `checker.cpp` |
+| `run_checker_tests` | `spec: checker.*`; `spec: sample_outputs`; `checker.cpp`; `validator.cpp`; `limits.yaml`; `checker_tests.yaml`; `authoring/constraints.yaml`; `resources/*`; `statement/examples/*`; `solutions/*` | — |
+| `solutions_slow`, `solutions_wrong` | spec: solutions — `languages`, `wanted_verdicts`, `known_wrong_approaches`, `algorithm_hint`; spec: constraints — `intended_complexity`; spec: statement — `formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`; `constraints.yaml` | spec: statement — `legend_sketch`, `sample_examples`; `solutions/*` (the correct solutions) |
+| `solutions_groups` | spec: solutions — `languages`, `main_language`, `algorithm_hint`; spec: constraints — `intended_complexity`; spec: statement — `formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`; `constraints.yaml` | spec: statement — `legend_sketch`, `sample_examples`; `solutions/*` (the main solution); `group results` (how each solution did on each group) |
+| `tests_survivors` | `survivors` (the uncaught solutions with their verdicts); `solutions/*` (the code of the uncaught solutions); spec: statement — `formal_input_sketch`, `indexing`; spec: solutions — `algorithm_hint`; `constraints.yaml` (with the groups' dependencies, points, feedback_policy, points_policy) | spec: statement — `legend_sketch`, `sample_examples`; `main solution: *` |
+| `tutorial_draft` | `spec: sample_examples`; `spec: language` (if it isn't the default one); `authoring/draft-tutorial.md`; `statement/*`; `solutions/*` (those named with `--ref`) | — |
+<!-- step-inputs: end -->
 
 What this doesn't catch by itself: a real change of the plot doesn't revise the solutions
 (a change of the problem's essence goes through `algorithm_hint` or the formats, which are
@@ -130,41 +170,12 @@ What goes into the hash for a step (computed in `orchestrator/cache.py`,
 used in `orchestrator/pipeline.py` before calling
 `model_router`):
 
-- the canonical JSON representation of the spec section the step depends on
-  (`statement_draft` → the `statement_draft` section + `language` if it isn't
-  `ru` + the names and limits of the groups of `constraints.test_groups_hint` with the
-  variables' names and descriptions if the hint is set; `constraints_pick` →
-  the `constraints` section without TL/ML and the groups' dependencies, points and policies + the input format from `statement_draft`
-  (`formal_input_sketch`, `indexing` — an edit of the input format
-  must invalidate `validator.cpp` too); `tests_plan` → the
-  `generation` section + the same input format from `statement_draft` (an edit of the
-  input format in the statement must invalidate the plan, even if
-  the `generation` section didn't change) +
-  `problems/<problem path>/authoring/constraints.yaml` from step 2 without TL/ML +
-  `solutions.algorithm_hint` (if the `solutions` section is set — editing it must
-  invalidate the plan too, not only an edit of `generation`; `known_wrong_approaches`
-  isn't part of it: the base plan doesn't design tests for wrong approaches);
-  `tests_survivors` → the surviving solutions (name, verdict, uncaught groups, code) + the
-  input format + `algorithm_hint` + `constraints.yaml` without
-  TL/ML (the current design — only the context of the call); the mechanical
-  `tests_plan_from_design` → `tests_design.yaml` by its values + `constraints.yaml` without
-  TL/ML; `generators_draft` → the input format +
-  `constraints.yaml` without TL/ML + each generator of `tests_plan.yaml`
-  as a separate part; `test_script_draft` → `generation.script_style` +
-  `constraints.yaml` without TL/ML + `constants`, `tests` and the plan's generator
-  signatures; a solution stage → its part of the
-  `solutions` section (`solutions_ok` — and the code of the main solution) + `constraints.intended_complexity` + input/output from
-  `statement_draft` (input and output format, `indexing`, for an interactive problem — the
-  protocol) + `constraints.yaml` without TL/ML;
-  `interactor_draft` → the `interactor` section + the input format and protocol from
-  `statement_draft`; the mechanical `constraints_from_spec` → the
-  spec's TL/ML and groups' dependencies, points and policies; the mechanical `limits_from_constraints` → only TL/ML
-  from `constraints.yaml`, without prompts and model; the mechanical `scoring_table` → the
-  statement language, the test groups of `constraints.yaml` (name, points, dependencies,
-  feedback and points policies), the text of `authoring/scoring.yaml` and the number of
-  tests of each group from the last passed `run_tests`). Assembling this part of `statement_draft` —
-  `statement_io_section` in `orchestrator/steps/base.py`, shared by these
-  steps, split into input and context by `input_sections`/`context_sections`;
+- the step's input by the table above ("Input and context"): the spec fields, the files of the
+  previous steps or their parts, the results of the local runs. Why some of it is there: an
+  edit of the input format must invalidate the validator and the test plan, even if their own
+  spec sections didn't change; `known_wrong_approaches` isn't input of `tests_plan` — the base
+  plan doesn't design tests for wrong approaches. The input/output part of `statement_draft`
+  is assembled by `statement_io_section` in `orchestrator/steps/base.py`;
 - `constraints.yaml` goes into the hashes by its values, not as text
   (`base.canonical_constraints`): no comments, sorted keys, one formatting — a revision of
   `constraints_pick` that changes no value reruns nothing. The model still gets the file as

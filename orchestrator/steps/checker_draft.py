@@ -12,6 +12,7 @@ from orchestrator.cache import compute_input_values
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.references import reference_documents
 from orchestrator.spec import SPEC_REFERENCES_FIELD, ProblemSpec
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     PROBLEMS_DIR,
     PROMPTS_DIR,
@@ -58,7 +59,7 @@ def hash_inputs(
     the shared source for `compute_input_hash` and the per-part hashes
     (`cache.compute_input_values`), so that they don't diverge."""
     _require_custom_checker(problem_id, spec)
-    return spec.checker.custom_comparison_notes, None
+    return select_inputs(STEP_NAME, INPUT, spec.checker.custom_comparison_notes, None)
 
 
 def primary_artifact_path(

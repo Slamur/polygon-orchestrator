@@ -29,6 +29,7 @@ from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import authoring_path
 from orchestrator.spec import ProblemSpec
+from orchestrator.step_inputs import INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
     PROBLEMS_DIR,
@@ -62,7 +63,7 @@ def hash_inputs(
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
     """`(spec section, upstream artifacts)` for the hash: only the author's values."""
-    return author_values(spec), None
+    return select_inputs(STEP_NAME, INPUT, author_values(spec), None)
 
 
 def compute_input_hash(

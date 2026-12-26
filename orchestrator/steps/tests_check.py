@@ -33,21 +33,13 @@ input instead, and the next run of `run_tests` reports what is left.
 
 from __future__ import annotations
 
-import datetime
 import hashlib
 import logging
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
-from orchestrator.cache import (
-    CacheEntry,
-    compute_input_values,
-    input_parts_from_values,
-    load_cache_entry,
-    save_cache_entry,
-)
-from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
+from orchestrator.cache import CacheEntry
 from orchestrator.checks.local_tests import (
     GENERATORS_DIRNAME,
     ISSUE_EQUAL_TESTS,
@@ -63,34 +55,14 @@ from orchestrator.checks.local_tests import (
     validate_test_issues,
 )
 from orchestrator.checks.test_groups import check_test_groups, load_test_groups
-from orchestrator.llm_report import report_path
-from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import (
-    CONSTRAINTS_FILENAME,
     TEST_SCRIPT_FILENAME,
     TESTS_DESIGN_FILENAME,
     TESTS_PLAN_FILENAME,
     authoring_path,
 )
-from orchestrator.resources import problem_resources_dir
 from orchestrator.spec import ProblemSpec
-from orchestrator.steps.base import (
-    PROBLEMS_DIR,
-    PROMPTS_DIR,
-    STATUS_CONFIRMED,
-    TEMPLATES_DIR,
-    StepResult,
-    StepRevision,
-    input_file_hashes,
-)
-from orchestrator.steps.solutions_check import (
-    STATUS_FAILED,
-    GateFailedError,
-    load_run_report,
-    read_author_comment,
-    save_run_report,
-)
-from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
+from orchestrator.steps.gates import LocalRun, RunOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -116,9 +88,6 @@ ROUTES: dict[str, tuple[str, ...]] = {
 # Invalid groups in `constraints.yaml`: no test step's.
 _ISSUE_CONSTRAINTS = "constraints"
 
-_VALIDATOR = "validator.cpp"
-_EXAMPLES_DIR = "statement/examples"
-
 
 def _step_files(problem_dir: Path, step_name: str) -> list[Path]:
     """The files `step_name` writes — whose change makes the report outdated for it."""
@@ -133,216 +102,78 @@ def _step_files(problem_dir: Path, step_name: str) -> list[Path]:
     return [problem_dir / TEST_SCRIPT_FILENAME]
 
 
-def _other_files(problem_dir: Path) -> list[Path]:
-    """What the run reads besides the test steps' files."""
-    paths = [
-        problem_dir / _VALIDATOR,
-        authoring_path(problem_dir, CONSTRAINTS_FILENAME),
-    ]
-    for directory in (problem_resources_dir(problem_dir), problem_dir / _EXAMPLES_DIR):
-        if directory.is_dir():
-            paths += sorted(p for p in directory.rglob("*") if p.is_file())
-    return paths
-
-
 def _digest(hashes: dict[str, str]) -> str:
     return hashlib.sha256(repr(sorted(hashes.items())).encode("utf-8")).hexdigest()
 
 
-def _file_hashes(problem_dir: Path, paths: list[Path]) -> dict[str, str]:
-    """`base.input_file_hashes`: the run checks the groups' number of tests against their
-    points, and identical tests — by the dependencies."""
-    return input_file_hashes(problem_dir, paths, group_fields=GROUP_AUTHOR_FIELDS)
+class TestsGate(LocalRun):
+    STEP_NAME = STEP_NAME
+    revises = REVISING_STEPS
+    FAILURES_KEY = "issues"
+    PASSED_FIELD = "tests"
 
+    def route(self, failure: dict[str, Any], problem_dir: Path) -> tuple[str, ...]:
+        return ROUTES.get(failure.get("kind", ""), ())
 
-class TestsGate:
-    """`run_tests` with the interface of the step modules (`pipeline._STEP_MODULES`)."""
-
-    STEP_NAME: ClassVar[str] = STEP_NAME
-    INPUTS_KEY: ClassVar[str] = f"{STEP_NAME}: inputs"
-    # Instead of the model class and the prompt hash in the cache entry.
-    MODEL: ClassVar[str] = "none"
-    PROMPT_HASH: ClassVar[str] = "none"
-
-    def skip_detail(self, spec: ProblemSpec, **_: Any) -> str | None:
-        return None
-
-    def load_inputs(
-        self, problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
-    ) -> dict[str, Any]:
-        """The hashes of the files the run reads: the generators, the script and the rest."""
-        problem_dir = Path(problems_dir) / problem_id
-        paths = _step_files(problem_dir, GENERATORS_STEP) + _step_files(
-            problem_dir, TEST_SCRIPT_STEP
-        )
-        return {"files": _file_hashes(problem_dir, paths + _other_files(problem_dir))}
-
-    def hash_inputs(
-        self,
-        problem_id: str,
-        spec: ProblemSpec,
-        upstream_artifacts: dict[str, Any] | None = None,
-    ) -> tuple[Any, dict[str, Any] | None]:
-        inputs = self._inputs(problem_id, upstream_artifacts)
-        return {}, {f"file: {name}": digest for name, digest in inputs["files"].items()}
-
-    def compute_input_hash(
-        self,
-        problem_id: str,
-        spec: ProblemSpec,
-        upstream_artifacts: dict[str, Any] | None = None,
-    ) -> str:
-        return _cache_compute_input_hash(
-            self.STEP_NAME, *self.hash_inputs(problem_id, spec, upstream_artifacts)
-        )
-
-    def extra_context_documents(
-        self, spec: ProblemSpec, *, templates_dir: Path = TEMPLATES_DIR
-    ) -> None:
-        return None
-
-    def primary_artifact_path(
-        self, problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
-    ) -> Path:
-        return report_path(Path(problems_dir) / problem_id, self.STEP_NAME)
-
-    def current_artifacts(
-        self, problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
-    ) -> dict[str, Path]:
-        return {}
-
-    def artifact_present(
-        self, problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
-    ) -> bool:
-        # The run has no artifact: an unchanged input is enough to reuse its result.
-        return True
-
-    def failed_report(
-        self, problem_id: str, step_name: str, *, problems_dir: Path = PROBLEMS_DIR
-    ) -> dict[str, Any] | None:
-        """The last run's errors routed to `step_name` and the author's comment — if the run
-        failed, the step's files are the same as at the run and nothing else the run read
-        has changed (see the module docstring); otherwise `None`. An error also routed to
-        an earlier test step whose files changed since the run isn't `step_name`'s: that
-        step has already revised with it, and the next run shows whether it is fixed."""
-        entry = load_cache_entry(problem_id, self.STEP_NAME, problems_dir=problems_dir)
-        if entry is None or entry.status != STATUS_FAILED:
-            return None
-        report = load_run_report(problem_id, self.STEP_NAME, problems_dir=problems_dir) or {}
-        problem_dir = Path(problems_dir) / problem_id
-        recorded = report.get("files") or {}
-        if recorded.get("other") != _digest(_file_hashes(problem_dir, _other_files(problem_dir))):
-            return None
-        changed = {
-            step
-            for step in REVISING_STEPS
-            if recorded.get(step)
-            != _digest(_file_hashes(problem_dir, _step_files(problem_dir, step)))
-        }
-        if step_name in changed:
-            return None
-        earlier = REVISING_STEPS[: REVISING_STEPS.index(step_name)]
-        issues = [
-            issue
-            for issue in report.get("issues", [])
-            if step_name in (routes := ROUTES.get(issue.get("kind", ""), ()))
-            and not any(step in changed for step in earlier if step in routes)
-        ]
-        if not issues:
-            return None
-        return {
-            "report": report_path(problem_dir, self.STEP_NAME).relative_to(problem_dir).as_posix(),
-            "issues": issues,
-            "comment": read_author_comment(problem_dir, self.STEP_NAME),
-        }
-
-    def revision_reason(self, report: dict[str, Any] | None) -> str | None:
-        """Why a test step reruns even with a valid cache: `report` (`failed_report`).
-        Not `forced_rerun_reason`: the run itself has no such reason."""
-        if report is None:
-            return None
+    def failed_on(self, report: dict[str, Any]) -> str:
         return (
             f"the local tests '{self.STEP_NAME}' failed with {len(report['issues'])} error(s) "
-            f"that may come from this step's files — revising with its report "
-            f"({report['report']})"
+            "that may come from this step's files"
         )
 
-    def run_step(
+    def _files_digests(self, problem_dir: Path) -> dict[str, str]:
+        """The digest of the files of each test step and of the `other` files the run reads."""
+        files = {step: _step_files(problem_dir, step) for step in REVISING_STEPS}
+        steps_files = {path for paths in files.values() for path in paths}
+        files["other"] = [p for p in self.input_files(problem_dir) if p not in steps_files]
+        return {key: _digest(self.file_hashes(problem_dir, paths)) for key, paths in files.items()}
+
+    def current_failures(
         self,
         problem_id: str,
         spec: ProblemSpec,
-        upstream_artifacts: dict[str, Any] | None = None,
+        step_name: str,
+        entry: CacheEntry,
+        report: dict[str, Any],
         *,
-        revision: StepRevision | None = None,
-        saved_response: ModelResponse | None = None,
-        prompts_dir: Path = PROMPTS_DIR,
-        problems_dir: Path = PROBLEMS_DIR,
-        templates_dir: Path = TEMPLATES_DIR,
-    ) -> StepResult:
-        """Generates the tests and validates them, records the result (the cache entry and
-        `.cache/run_tests.report.json`). `GateFailedError` — the run failed;
-        `revision`/`saved_response` aren't used."""
+        problems_dir: Path,
+    ) -> list[dict[str, Any]]:
+        """The errors routed to `step_name` — if its files are the same as at the run and
+        nothing else the run read has changed (see the module docstring). An error also
+        routed to an earlier test step whose files changed since the run isn't `step_name`'s:
+        that step has already revised with it, and the next run shows whether it is fixed."""
         problem_dir = Path(problems_dir) / problem_id
+        recorded = report.get("files") or {}
+        digests = self._files_digests(problem_dir)
+        changed = {key for key, digest in digests.items() if recorded.get(key) != digest}
+        if changed & {"other", step_name}:
+            return []
+        earlier = changed & set(REVISING_STEPS[: REVISING_STEPS.index(step_name)])
+        return [
+            issue
+            for issue in report.get(self.FAILURES_KEY) or []
+            if step_name in (routes := self.route(issue, problem_dir)) and not earlier & set(routes)
+        ]
+
+    def run(self, problem_dir: Path, inputs: dict[str, Any]) -> RunOutcome:
+        """Generates the tests and validates them."""
         issues, warnings, counts = _run(problem_dir)
-        count = sum(counts.values())
-        failed = bool(issues)
-        files = {"other": _digest(_file_hashes(problem_dir, _other_files(problem_dir)))}
-        for step in REVISING_STEPS:
-            files[step] = _digest(_file_hashes(problem_dir, _step_files(problem_dir, step)))
-        save_run_report(
-            problem_id,
-            self.STEP_NAME,
-            {
-                "issues": [asdict(issue) for issue in issues],
-                "warnings": warnings,
-                "files": files,
-                # The tests of each group (`scoring_table`: the points of one test of an
-                # `each_test` group) — only of a passed run.
-                **({} if failed else {GROUP_COUNTS_KEY: _group_counts(counts)}),
-            },
-            problems_dir=problems_dir,
-        )
-
-        section, upstream = self.hash_inputs(problem_id, spec, upstream_artifacts)
-        input_values = compute_input_values(section, upstream)
-        save_cache_entry(
-            problem_id,
-            self.STEP_NAME,
-            CacheEntry(
-                input_hash=self.compute_input_hash(problem_id, spec, upstream_artifacts),
-                prompt_hash=self.PROMPT_HASH,
-                model=self.MODEL,
-                status=STATUS_FAILED if failed else STATUS_CONFIRMED,
-                timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                input_parts=input_parts_from_values(input_values),
-                prompt_parts={},
-                input_values=input_values,
-            ),
-            problems_dir=problems_dir,
-        )
-
         notes = [_issue_note(issue) for issue in issues]
         notes += [{"field": "tests", "kind": "warning", "explanation": w} for w in warnings]
-        if failed:
-            raise GateFailedError(_failure_detail(issues), notes, _rerun_hint(issues))
-        passed = {
-            "field": "tests",
-            "kind": "passed",
-            "explanation": f"{count} test(s) generated, the validator accepts them",
-        }
-        return StepResult(
-            step_name=self.STEP_NAME,
-            problem_id=problem_id,
-            status=STATUS_CONFIRMED,
-            notes=[passed, *notes],
+        return RunOutcome(
+            report={
+                "issues": [asdict(issue) for issue in issues],
+                "warnings": warnings,
+                "files": self._files_digests(problem_dir),
+                # The tests of each group (`scoring_table`: the points of one test of an
+                # `each_test` group) — only of a passed run.
+                **({} if issues else {GROUP_COUNTS_KEY: _group_counts(counts)}),
+            },
+            notes=notes,
+            failure=_failure_detail(issues) if issues else None,
+            rerun_hint=_rerun_hint(issues),
+            passed=f"{sum(counts.values())} test(s) generated, the validator accepts them",
         )
-
-    def _inputs(self, problem_id: str, upstream_artifacts: dict[str, Any] | None) -> dict:
-        if not upstream_artifacts or self.INPUTS_KEY not in upstream_artifacts:
-            raise ValueError(
-                f"Step '{self.STEP_NAME}' for '{problem_id}': its input files aren't loaded"
-            )
-        return upstream_artifacts[self.INPUTS_KEY]
 
 
 TESTS_GATE = TestsGate()

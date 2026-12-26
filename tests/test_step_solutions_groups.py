@@ -225,11 +225,11 @@ def test_load_inputs_takes_the_results_of_the_current_earlier_runs(spec, tmp_pat
             lambda self, problem_id, spec, problems_dir: (
                 json.loads(
                     (
-                        Path(problems_dir) / problem_id / ".cache" / f"{self.step_name}.report.json"
+                        Path(problems_dir) / problem_id / ".cache" / f"{self.STEP_NAME}.report.json"
                     ).read_text(encoding="utf-8")
                 )[GROUP_RESULTS_KEY]
                 if (
-                    Path(problems_dir) / problem_id / ".cache" / f"{self.step_name}.report.json"
+                    Path(problems_dir) / problem_id / ".cache" / f"{self.STEP_NAME}.report.json"
                 ).is_file()
                 else {}
             ),
