@@ -70,6 +70,7 @@ from orchestrator.step_order import (
 from orchestrator.steps import (
     checker_draft,
     checker_tests,
+    constraints_from_spec,
     constraints_pick,
     generators_draft,
     interactor_draft,
@@ -108,6 +109,7 @@ logger = logging.getLogger(__name__)
 _STEP_MODULES: dict[str, ModuleType | Any] = {
     "statement_draft": statement_draft,
     "constraints_pick": constraints_pick,
+    "constraints_from_spec": constraints_from_spec,
     "limits_from_constraints": limits_from_constraints,
     VALIDATOR_TESTS_STEP: validator_tests,
     VALIDATOR_TESTS_GATE_STEP: VALIDATOR_TESTS_GATE,
@@ -131,11 +133,14 @@ _STEP_MODULES = {name: _STEP_MODULES[name] for name in LLM_STEPS}
 # (the file — the source's `primary_artifact_path`) and step -> which of them it needs.
 _UPSTREAM_PRODUCERS: dict[str, str] = {
     "constraints_pick": CONSTRAINTS_ARTIFACT,
+    # It rewrites the author's values in the file.
+    "constraints_from_spec": CONSTRAINTS_ARTIFACT,
     "tests_plan": tests_plan.TESTS_PLAN_ARTIFACT,
     # It extends the plan: the steps after it read the extended one.
     "tests_survivors": tests_plan.TESTS_PLAN_ARTIFACT,
 }
 _STEP_UPSTREAM: dict[str, tuple[str, ...]] = {
+    "constraints_from_spec": ("constraints_pick",),
     "limits_from_constraints": ("constraints_pick",),
     "scoring_table": ("constraints_pick",),
     "tests_plan": ("constraints_pick",),

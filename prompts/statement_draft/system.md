@@ -102,9 +102,7 @@ cell of each subtask of the Scoring block's table, by scoring.md, for exactly th
 groups: the bounds of the group's `variables` and its `special_property`, both written
 out in the cell — the orchestrator adds nothing to it; `null` only for a group with
 neither. The rest of the table (points, necessary
-subtasks, the last column, the paragraphs) the orchestrator assembles itself. Don't make
-up what the author didn't set: a group without points — `uncertain` with the field
-(`constraints.test_groups_hint[i].points`).
+subtasks, the last column, the paragraphs) the orchestrator assembles itself.
 
 If the user prompt has an "Interaction protocol" section — the problem is
 interactive, and you're also given interactive.md (its rules are mandatory

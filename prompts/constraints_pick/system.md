@@ -91,6 +91,8 @@ What to do when the asymptotics are given explicitly:
    concrete check in `validator.checks` (see item 5).
 5. If `time_limit_seconds` or `memory_limit_mb` are set by the author explicitly — don't
    change them, use them as is (`status` for these fields — `confirmed`).
+   The orchestrator writes these values and the groups' `points`, `dependencies`,
+   `feedback_policy` and `points_policy` over your response from the spec anyway.
 
 In `constraints.yaml`, besides the variables/TL/ML/test groups, fix
 a separate `validator` section, from which item 6 below derives

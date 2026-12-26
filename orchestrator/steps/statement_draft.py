@@ -36,6 +36,7 @@ from orchestrator.steps.base import (
     run_generative_step,
     with_default_lists,
 )
+from orchestrator.test_groups import GROUP_LIMIT_FIELDS
 
 STEP_NAME = "statement_draft"
 
@@ -148,15 +149,17 @@ def _section_data(spec: ProblemSpec) -> dict[str, Any]:
 
 
 def _groups_input(spec: ProblemSpec) -> dict[str, Any]:
-    """The groups for the Scoring table: `test_groups` — the hint as the author wrote it
-    (absent fields — `null`, `feedback_policy` — its default), `variables` — the name and
+    """The groups for the constraints cells of the Scoring table: `test_groups` — the names
+    and the limits of the hint's groups (`GROUP_LIMIT_FIELDS`; the points, dependencies and
+    policies are filled in by `scoring_table`, the model doesn't see them), `variables` — the name and
     description of each variable the groups' `variables` refer to. `{}` without groups."""
     if not has_test_groups(spec):
         return {}
     constraints = spec.constraints
     return {
         "test_groups": [
-            group.model_dump(mode="json") for group in constraints.test_groups_hint or []
+            group.model_dump(mode="json", include=set(GROUP_LIMIT_FIELDS))
+            for group in constraints.test_groups_hint or []
         ],
         "variables": [
             {"name": variable.name, "description": variable.description}

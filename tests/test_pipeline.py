@@ -102,6 +102,7 @@ _SKIPPED_STEPS = {
 }
 # Steps without a model call (the local runs are a stub in the tests, see conftest.py).
 _MECHANICAL_STEPS = {
+    "constraints_from_spec",
     "limits_from_constraints",
     "run_validator_tests",
     "run_tests",

@@ -59,7 +59,7 @@ from orchestrator.steps.tests_plan import (
     each_test_errors,
     parse_tests_plan,
 )
-from orchestrator.test_groups import TestGroupsError, parse_test_groups
+from orchestrator.test_groups import GROUP_AUTHOR_FIELDS, TestGroupsError, parse_test_groups
 
 STEP_NAME = "tests_survivors"
 INPUTS_KEY = f"{STEP_NAME}: inputs"
@@ -150,7 +150,8 @@ def hash_inputs(
     """`(spec section, upstream artifacts)`: `constraints.yaml` without TL/ML, the code of
     each survivor and their verdicts — not their times: those differ from run to run."""
     constraints_yaml = canonical_constraints(
-        require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
+        require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts),
+        group_fields=GROUP_AUTHOR_FIELDS,
     )
     inputs = _inputs(problem_id, upstream_artifacts)
     upstream: dict[str, Any] = {CONSTRAINTS_ARTIFACT: constraints_yaml}

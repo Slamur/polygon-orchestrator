@@ -97,6 +97,7 @@ from orchestrator.problem_paths import (
 from orchestrator.resources import include_dirs, problem_resources_dir
 from orchestrator.statement_languages import DEFAULT_LANGUAGE
 from orchestrator.step_order import prompt_dir_name
+from orchestrator.test_groups import GROUP_AUTHOR_FIELDS, TEST_GROUPS_KEY
 
 PROMPTS_DIR = Path("prompts")
 TEMPLATES_DIR = Path("templates")
@@ -291,12 +292,17 @@ def constraints_without_limits(constraints_yaml: str) -> str:
 _LIMITS_KEYS = ("limits", "time_limit_seconds", "memory_limit_mb")
 
 
-def canonical_constraints(constraints_yaml: str, *, with_limits: bool = False) -> str:
+def canonical_constraints(
+    constraints_yaml: str, *, with_limits: bool = False, group_fields: Iterable[str] = ()
+) -> str:
     """The values of `constraints.yaml` for a step's input hash: no comments, sorted keys,
     one formatting — so that a revision of `constraints_pick` that changes no value reruns
     nothing. Without TL/ML (`constraints_without_limits`), unless `with_limits` (the local
-    runs need them). The model gets the file itself as text. A text that isn't a YAML
-    mapping — as is: the steps that need it to be one report that."""
+    runs need them). Of the test groups — without the author's `dependencies`, points and
+    policies (`GROUP_AUTHOR_FIELDS`), except the `group_fields` that change this step's
+    decision: other points mustn't rerun the generators and the solutions. The model gets the
+    file itself as text. A text that isn't a YAML mapping — as is: the steps that need it to
+    be one report that."""
     text = constraints_yaml if with_limits else constraints_without_limits(constraints_yaml)
     try:
         data = yaml.safe_load(text)
@@ -306,6 +312,14 @@ def canonical_constraints(constraints_yaml: str, *, with_limits: bool = False) -
         return text
     if not with_limits:
         data = {key: value for key, value in data.items() if key not in _LIMITS_KEYS}
+    dropped = set(GROUP_AUTHOR_FIELDS) - set(group_fields)
+    if isinstance(groups := data.get(TEST_GROUPS_KEY), list):
+        data[TEST_GROUPS_KEY] = [
+            {key: value for key, value in group.items() if key not in dropped}
+            if isinstance(group, dict)
+            else group
+            for group in groups
+        ]
     return yaml.safe_dump(
         _with_text_keys(data), allow_unicode=True, sort_keys=True, default_flow_style=False
     )
@@ -320,10 +334,12 @@ def _with_text_keys(value: Any) -> Any:
     return value
 
 
-def input_file_hashes(problem_dir: Path, paths: Iterable[Path]) -> dict[str, str]:
+def input_file_hashes(
+    problem_dir: Path, paths: Iterable[Path], *, group_fields: Iterable[str] = ()
+) -> dict[str, str]:
     """The hashes of the files a local run reads (those that exist), by their path in the
     problem directory: of the contents, of `constraints.yaml` — of its values
-    (`canonical_constraints`, with TL/ML)."""
+    (`canonical_constraints`, with TL/ML and the `group_fields` the run needs)."""
     constraints_path = authoring_path(problem_dir, CONSTRAINTS_ARTIFACT)
     hashes = {}
     for path in paths:
@@ -332,7 +348,9 @@ def input_file_hashes(problem_dir: Path, paths: Iterable[Path]) -> dict[str, str
         content = path.read_bytes()
         if path == constraints_path:
             text = content.decode("utf-8", errors="replace")
-            content = canonical_constraints(text, with_limits=True).encode("utf-8")
+            content = canonical_constraints(
+                text, with_limits=True, group_fields=group_fields
+            ).encode("utf-8")
         hashes[path.relative_to(problem_dir).as_posix()] = hashlib.sha256(content).hexdigest()
     return hashes
 

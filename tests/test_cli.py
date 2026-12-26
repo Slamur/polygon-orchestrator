@@ -266,7 +266,7 @@ def test_status_reports_cache_hit_after_run(problems_dir, tmp_path, capsys):
     out = capsys.readouterr().out
     # The eight steps up to the solutions with the validator tests and the local tests,
     # three solution stages and their three local runs.
-    assert out.count("cache hit") == 15
+    assert out.count("cache hit") == 16
 
 
 def test_accept_marks_stale_step_and_reports_it(problems_dir, tmp_path, capsys):
@@ -296,7 +296,7 @@ def test_accept_marks_stale_step_and_reports_it(problems_dir, tmp_path, capsys):
     cli.main(_base_args(problems_dir) + ["problems/p1", "llm", "status"])
     out = capsys.readouterr().out
     # The local runs read constraints.yaml too: they aren't accepted, 'llm generate' runs them.
-    assert out.count("cache hit") == 10
+    assert out.count("cache hit") == 11
     assert "run_main: stale" in out
 
 

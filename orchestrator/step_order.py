@@ -18,9 +18,10 @@ from __future__ import annotations
 # statement's subtasks table, mechanically, once the number of tests of each group is known. `checker_draft` depends on nothing (unlike its neighbors in the
 # order), but is kept next to them — logically it's also part of the problem's test infrastructure,
 # not of the solutions (CLAUDE.md, item 5). `interactor_draft` — there too and for
-# the same reason (CLAUDE.md, item 6). `limits_from_constraints` — right
-# after `constraints_pick`, from whose TL/ML it derives `limits.yaml`; `validator_tests` —
-# after it: the tests of the validator `constraints_pick` wrote, and their local run
+# the same reason (CLAUDE.md, item 6). `constraints_from_spec` — right after
+# `constraints_pick`, into whose `constraints.yaml` it copies the author's TL/ML and group
+# scoring; `limits_from_constraints` — after it: derives `limits.yaml` from the TL/ML of that
+# file; `validator_tests` — after it: the tests of the validator `constraints_pick` wrote, and their local run
 # `run_validator_tests` (CLAUDE.md, item 2) — before the tests, which the validator checks.
 # The solutions — in stages, after everything they are run with (tests, checker,
 # interactor): each stage is checked by a local run (`run_*`) before the next one,
@@ -35,6 +36,7 @@ from __future__ import annotations
 STEP_ORDER: list[str] = [
     "statement_draft",
     "constraints_pick",
+    "constraints_from_spec",
     "limits_from_constraints",
     "validator_tests",
     "run_validator_tests",
@@ -106,7 +108,7 @@ LLM_STEPS: list[str] = [*STEP_ORDER, *ON_DEMAND_STEPS]
 # Steps from `STEP_ORDER` without a model call and without prompts: the result is derived
 # mechanically from the files of the previous steps.
 MECHANICAL_STEPS: frozenset[str] = frozenset(
-    {"limits_from_constraints", "scoring_table", *GATE_STEPS}
+    {"constraints_from_spec", "limits_from_constraints", "scoring_table", *GATE_STEPS}
 )
 
 # Steps whose files, if they exist while the step has never run, are kept as is

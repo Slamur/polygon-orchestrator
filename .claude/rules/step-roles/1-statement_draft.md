@@ -30,7 +30,7 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    spec are marked `.removed`.
 
 For a problem with test groups (a non-empty `constraints.test_groups_hint` in the spec)
-the step also gets the hint (as the author wrote it) and the variables' names and
+the step also gets the names and limits (`variables`, `special_property`) of the hint's groups and the variables' names and
 descriptions — in the hash only then — and the rules `prompts/rules/scoring.md`
 (attached only then), and also writes `authoring/scoring.yaml`: the constraints cell of
 each subtask of the Scoring block's table (LaTeX in the statement language: the bounds of
@@ -43,8 +43,9 @@ with only variable bounds, assuming the orchestrator would add them. As in `exam
 table the model doesn't write: it follows from the groups and the tests, see
 `scoring_table` below. Why: the names, points, necessary subtasks and the last column are
 a fixed enumeration of the groups' fields, and the model got their wording wrong (e.g.
-"first error; points per test" for a subtask scored per test). A group without points —
-`uncertain` from the model. `test_groups_needed: true` without a hint — `uncertain` before the model is called (`_check_groups_are_set`, a
+"first error; points per test" for a subtask scored per test). So the
+points, dependencies and policies aren't in the step's input or prompt; a group without
+points is `uncertain` from `constraints_pick`. `test_groups_needed: true` without a hint — `uncertain` before the model is called (`_check_groups_are_set`, a
 `StepUncertainError` with the field `constraints.test_groups_hint`): the published table
 needs the author's groups and points, and no step invents them: groups are set only in
 the spec (by the author or by `init --draft`). A spec without groups: `scoring.yaml` and
