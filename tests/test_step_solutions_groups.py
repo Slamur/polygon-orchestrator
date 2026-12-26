@@ -146,7 +146,8 @@ def test_the_limits_of_the_groups_are_input(spec, old, new):
 def test_a_failed_run_reruns_the_stage_with_its_report(spec, tmp_path):
     failure = {
         "name": "wa_cpp_equal_draft.cpp",
-        "status": "failed",
+        "status": "unexpected",
+        "error": None,
         "unexpected": [],
         "group_mismatches": ["group 2: WA, not passed"],
     }
