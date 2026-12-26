@@ -42,6 +42,8 @@ from orchestrator.steps.base import (
     StepRevision,
     check_artifact_names,
     constraints_without_limits,
+    context_sections,
+    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -144,15 +146,13 @@ def hash_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """`(spec section, upstream artifacts)`: `constraints.yaml` without TL/ML, the code of the
-    main solution and of each survivor and their verdicts — not their times: those differ
-    from run to run."""
+    """`(spec section, upstream artifacts)`: `constraints.yaml` without TL/ML, the code of
+    each survivor and their verdicts — not their times: those differ from run to run."""
     constraints_yaml = constraints_without_limits(
         require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     )
     inputs = _inputs(problem_id, upstream_artifacts)
     upstream: dict[str, Any] = {CONSTRAINTS_ARTIFACT: constraints_yaml}
-    upstream.update({f"{COVERS_PREFIX}{name}": code for name, code in inputs["main"].items()})
     for survivor in inputs["survivors"]:
         upstream[f"{COVERS_PREFIX}{survivor['name']}"] = survivor["code"]
     upstream["survivors"] = [
@@ -160,7 +160,21 @@ def hash_inputs(
         | ({"uncaught_groups": s["uncaught_groups"]} if s.get("uncaught_groups") else {})
         for s in inputs["survivors"]
     ]
-    return _build_context_sections(spec), upstream
+    return input_sections(_build_context_sections(spec)), upstream
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: the legend, the examples'
+    input and the code of the main solution.
+    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    main = _inputs(problem_id, upstream_artifacts)["main"]
+    return context_sections(_build_context_sections(spec)), {
+        f"{COVERS_PREFIX}{name}": code for name, code in main.items()
+    }
 
 
 def each_test_targets(plan: dict[str, Any], constraints_yaml: str) -> list[dict[str, Any]]:
@@ -291,11 +305,12 @@ def run_step(
     that doesn't parse or doesn't keep the current one isn't written: the response goes
     to conflicts and stays for `llm apply`."""
     section, upstream = hash_inputs(problem_id, spec, upstream_artifacts)
+    context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
     inputs = _inputs(problem_id, upstream_artifacts)
     current_plan = parse_tests_plan(inputs["plan"])
     context = {
         "problem_id": spec.problem_id,
-        **section,
+        **_build_context_sections(spec),
         "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
         "plan": inputs["plan"],
         "main": inputs["main"],
@@ -329,6 +344,7 @@ def run_step(
         context=context,
         input_hash=compute_input_hash(problem_id, spec, upstream_artifacts),
         input_values=compute_input_values(section, upstream),
+        context_values=context_values,
         revision=revision,
         saved_response=saved_response,
         resolve_artifact_path=resolve_artifact_path,

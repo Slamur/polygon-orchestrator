@@ -18,7 +18,9 @@ from orchestrator.steps.base import (
     TEMPLATES_DIR,
     StepResult,
     StepRevision,
+    context_sections,
     existing_artifacts,
+    input_sections,
     run_generative_step,
 )
 
@@ -37,8 +39,8 @@ def _require_interactive(problem_id: str, spec: ProblemSpec) -> None:
 
 
 def _build_context_sections(spec: ProblemSpec) -> dict[str, Any]:
-    """The spec sections for rendering the prompt AND for the cache hash input — a single
-    assembly point. Besides the `interactor` section — what the interactor reads and how it
+    """The spec sections for rendering the prompt; the cache hash input and the context are
+    split from them (`hash_inputs`, `context_inputs`). Besides the `interactor` section — what the interactor reads and how it
     communicates with the solution: the test format (`formal_input_sketch`, `indexing`,
     the examples' input — the interactor reads the test the same way the validator does) and
     the protocol (`interaction_sketch`). The legend and the output format aren't passed:
@@ -78,7 +80,17 @@ def hash_inputs(
     the shared source for `compute_input_hash` and the per-part hashes
     (`cache.compute_input_values`), so that they don't diverge."""
     _require_interactive(problem_id, spec)
-    return _build_context_sections(spec), None
+    return input_sections(_build_context_sections(spec)), None
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input.
+    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return context_sections(_build_context_sections(spec)), None
 
 
 def primary_artifact_path(
@@ -142,6 +154,7 @@ def run_step(
     context = {"problem_id": spec.problem_id, **_build_context_sections(spec)}
     input_hash = compute_input_hash(problem_id, spec, upstream_artifacts)
     input_values = compute_input_values(*hash_inputs(problem_id, spec, upstream_artifacts))
+    context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
 
     def resolve_artifact_path(filename: str) -> Path:
         return Path(problems_dir) / problem_id / filename
@@ -152,6 +165,7 @@ def run_step(
         context=context,
         input_hash=input_hash,
         input_values=input_values,
+        context_values=context_values,
         revision=revision,
         saved_response=saved_response,
         resolve_artifact_path=resolve_artifact_path,

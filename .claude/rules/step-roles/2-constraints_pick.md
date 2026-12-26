@@ -26,8 +26,9 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
 
 2. **`constraints_pick`** — input: the spec's `constraints` section, first
    of all `intended_complexity` and `complexity_reasoning`, + the input format from
-   `statement_draft` (`formal_input_sketch`, `indexing`, the examples' input —
-   the source of the reading order for the validator; the legend isn't passed). Output:
+   `statement_draft` (`formal_input_sketch`, `indexing` —
+   the source of the reading order for the validator; the legend isn't passed). Context: the
+   examples' input. Output:
    fixed variable ranges, TL/ML, the split into test
    groups (in `constraints.yaml`, including the `validator` section —
    `constants`/`checks`, describing what exactly the validator must check,
@@ -78,9 +79,10 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    Polygon's "Validator tests" (an input, `VALID`/`INVALID` and, with test groups, optionally
    the group: the validator gets `--group <N>`, a test without a group — no `--group`, the
    full limits). In `STEP_ORDER` — right after `limits_from_constraints`, before the tests the
-   validator checks. Input: `validator.cpp` (from `constraints_pick` or the author's; missing
-   — an error), `constraints.yaml` without TL/ML, the statement's input format and the
-   examples' input. Output: `validator_tests.yaml` (`checks/validator_tests.parse_validator_tests`:
+   validator checks. Input: the `validator` section of `constraints.yaml` and the names of the
+   test groups (each needs a `VALID` test), the statement's input format. Context:
+   `validator.cpp` (from `constraints_pick` or the author's; missing — an error), the whole
+   `constraints.yaml` without TL/ML, the examples' input. Output: `validator_tests.yaml` (`checks/validator_tests.parse_validator_tests`:
    `tests` — `covers`, `verdict`, `group`, `input`, `expect`). What the model writes
    (`prompts/validator_tests/system.md`): boundary tests of (almost) every reading with bounds
    — `VALID` with values exactly on the bounds (several at once allowed), `INVALID` with

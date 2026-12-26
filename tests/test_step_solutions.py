@@ -436,7 +436,6 @@ def test_user_prompt_marks_missing_sample_output(spec, tmp_path):
         ("formal_input_sketch", "One line: N."),
         ("formal_output_sketch", "Print YES or NO."),
         ("indexing", "0-indexed"),
-        ("legend_sketch", "Another legend."),
     ],
 )
 def test_compute_input_hash_changes_when_statement_io_changes(spec, field, value):
@@ -451,7 +450,7 @@ def test_compute_input_hash_changes_when_statement_io_changes(spec, field, value
     assert h1 != h2
 
 
-def test_compute_input_hash_changes_when_sample_output_changes(spec):
+def test_compute_input_hash_ignores_the_examples_and_the_legend(spec):
     upstream = {"constraints.yaml": "n_max: 100000"}
     h1 = compute_input_hash("valid-spec", spec, upstream)
 
@@ -460,12 +459,14 @@ def test_compute_input_hash_changes_when_sample_output_changes(spec):
     ]
     spec_changed = spec.model_copy(
         update={
-            "statement_draft": spec.statement_draft.model_copy(update={"sample_examples": examples})
+            "statement_draft": spec.statement_draft.model_copy(
+                update={"sample_examples": examples, "legend_sketch": "Another legend."}
+            )
         }
     )
     h2 = compute_input_hash("valid-spec", spec_changed, upstream)
 
-    assert h1 != h2
+    assert h1 == h2
 
 
 def test_user_prompt_includes_alternative_approaches(spec, tmp_path):
@@ -706,13 +707,15 @@ def test_slow_and_wrong_stages_get_only_their_approaches(spec, tmp_path):
     assert "wanted_verdicts: ['wa']" in wrong
 
 
-def test_hash_of_a_stage_changes_with_the_code_it_builds_on(spec):
+@pytest.mark.parametrize("key, changes", [("ok", True), ("slow", False), ("wrong", False)])
+def test_main_solution_code_is_the_input_only_of_the_ok_stage(spec, key, changes):
+    """`ok` translates the main solution, the other stages only see it."""
     upstream = {"constraints.yaml": "n_max: 1"}
-    wrong = STAGES["wrong"]
-    before = compute_input_hash("valid-spec", spec, upstream, stage=wrong, references=MAIN_CODE)
+    stage = STAGES[key]
+    before = compute_input_hash("valid-spec", spec, upstream, stage=stage, references=MAIN_CODE)
     edited = {"ma_cpp_sum_draft.cpp": "int main() { /* fixed */ }"}
-    after = compute_input_hash("valid-spec", spec, upstream, stage=wrong, references=edited)
-    assert before != after
+    after = compute_input_hash("valid-spec", spec, upstream, stage=stage, references=edited)
+    assert (before != after) == changes
 
 
 def test_load_inputs_needs_the_main_solution(spec, tmp_path):

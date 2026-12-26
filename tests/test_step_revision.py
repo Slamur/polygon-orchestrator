@@ -586,15 +586,8 @@ def test_pipeline_revises_stale_step_with_spec_diff(spec_file, tmp_path):
     result, mock_call = _run_pipeline(problems_dir, responses)
 
     assert result.ok
-    # The legend is the input of statement_draft, tests_plan and the solution stages; the plan
-    # didn't change, so generators_draft and test_script_draft come from the cache.
-    assert [c.args[0] for c in mock_call.call_args_list] == [
-        "statement_draft",
-        "tests_plan",
-        "solutions_main",
-        "solutions_slow",
-        "solutions_wrong",
-    ]
+    # The legend is the input only of statement_draft, context for the other steps.
+    assert [c.args[0] for c in mock_call.call_args_list] == ["statement_draft"]
     assert result.outcomes[0].detail.endswith("; revising 5 current file(s)")
     prompt = _user_prompt(mock_call, "statement_draft")
     assert "#### `spec: legend_sketch`" in prompt

@@ -27,12 +27,44 @@ item (`<N>-<step>.md`). Model routing by step — in
 
 ## Common to all steps
 
-Each step is a pure function from (spec + results of previous steps) to
+Each step takes the spec and the results of previous steps and gives
 artifact(s) + an uncertainty report. Steps are idempotent: a rerun
 with the same input must be safe (it overwrites `problems/<problem path>/...`, doesn't
 accumulate state) — but by default a rerun with **the same**
 input must not even reach the model call, see "Caching by spec
 hash" below.
+
+**Input and context.** What the model sees in a step is split in two:
+
+- **input** (the step's `hash_inputs`) — what changes the step's decision: it is hashed, and
+  a change reruns the step;
+- **context** (the step's `context_inputs`, the current files, the report of a failed local
+  run) — the model sees it, but a change of it doesn't rerun the step.
+
+Where a result has a mechanical check (a local run), the rerun is caused by the failing run,
+not by a hash change. Why: a step used to be a pure function of everything the model sees,
+so rephrasing the legend or editing a comment in the main solution reran most of the
+pipeline. What is context:
+
+- `legend_sketch` and `sample_examples` — for every step except `statement_draft`, which
+  writes text and example files from them (`base.STATEMENT_CONTEXT_FIELDS`), and
+  `tutorial_draft` (the examples; it runs only on request). The formats
+  (`formal_input_sketch`, `indexing`, `formal_output_sketch`, `interaction_sketch`) are
+  input: the code is written to them. The local runs read the examples themselves, so a new
+  example is still checked;
+- the code of the main solution — for `solutions_slow`, `solutions_wrong`,
+  `solutions_groups` and `tests_survivors` (input only of `solutions_ok`, which translates
+  it); the code of the other `ok` solutions — for `solutions_slow`, `solutions_wrong`;
+- `validator.cpp` and `constraints.yaml` outside the `validator` section and the group
+  names — for `validator_tests`; `checker.cpp` — for `checker_tests`.
+
+What this doesn't catch by itself: a real change of the plot doesn't revise the solutions
+(a change of the problem's essence goes through `algorithm_hint` or the formats, which are
+input), and a check added to the validator or the checker by hand without the spec gets no
+test (the local runs still catch a mismatch) — `llm generate --force --step ...`. The cache
+entry stores the context by parts too (`context_parts`, `context_values`): `llm status`
+names a changed context of a step that is a cache hit, and a revision shows it to the model
+"before → after" like the input.
 
 **Revision mode.** If the step's files already exist on disk, rerunning the step
 (the input changed or `--force`) by default doesn't write them from scratch: the model
@@ -99,33 +131,33 @@ used in `orchestrator/pipeline.py` before calling
   `ru` + `constraints.test_groups_hint` with the variables' names and descriptions if
   the hint is set; `constraints_pick` →
   the `constraints` section + the input format from `statement_draft`
-  (`formal_input_sketch`, `indexing`, the examples' input — an edit of the input format
+  (`formal_input_sketch`, `indexing` — an edit of the input format
   must invalidate `validator.cpp` too); `tests_plan` → the
   `generation` section + the same input format from `statement_draft` (an edit of the
   input format in the statement must invalidate the plan, even if
-  the `generation` section didn't change) + `legend_sketch` +
+  the `generation` section didn't change) +
   `problems/<problem path>/authoring/constraints.yaml` from step 2 without TL/ML +
   `solutions.algorithm_hint` (if the `solutions` section is set — editing it must
   invalidate the plan too, not only an edit of `generation`; `known_wrong_approaches`
   isn't part of it: the base plan doesn't design tests for wrong approaches);
-  `tests_survivors` → the surviving solutions (name, verdict, uncaught groups, code) + the main
-  solution + the input format and legend + `algorithm_hint` + `constraints.yaml` without
+  `tests_survivors` → the surviving solutions (name, verdict, uncaught groups, code) + the
+  input format + `algorithm_hint` + `constraints.yaml` without
   TL/ML (the current plan — only the context of the call); `generators_draft` → the input format +
   `constraints.yaml` without TL/ML + each generator of `tests_plan.yaml`
   as a separate part; `test_script_draft` → `generation.script_style` +
   `constraints.yaml` without TL/ML + `constants`, `tests` and the plan's generator
   signatures; a solution stage → its part of the
-  `solutions` section (and the code of the solutions of the earlier stages it builds on) + `constraints.intended_complexity` + input/output from
-  `statement_draft` (input and output format, `indexing`, examples with answers,
-  legend, for an interactive problem — the protocol) + `constraints.yaml` without TL/ML;
+  `solutions` section (`solutions_ok` — and the code of the main solution) + `constraints.intended_complexity` + input/output from
+  `statement_draft` (input and output format, `indexing`, for an interactive problem — the
+  protocol) + `constraints.yaml` without TL/ML;
   `interactor_draft` → the `interactor` section + the input format and protocol from
   `statement_draft`; the mechanical `limits_from_constraints` → only TL/ML
   from `constraints.yaml`, without prompts and model; the mechanical `scoring_table` → the
   statement language, the test groups of `constraints.yaml` (name, points, dependencies,
   feedback and points policies), the text of `authoring/scoring.yaml` and the number of
   tests of each group from the last passed `run_tests`). Assembling this part of `statement_draft` —
-  `statement_io_section` in `orchestrator/steps/base.py`, shared by all
-  three steps;
+  `statement_io_section` in `orchestrator/steps/base.py`, shared by these
+  steps, split into input and context by `input_sections`/`context_sections`;
 - the hash of the contents of this step's prompt templates (`prompts/<step>/system.md` +
   `user.md.j2`) and of the documents attached to it (`templates/` and
   the spec's reference files) — if a prompt or a sample was edited, the cache must
@@ -155,7 +187,7 @@ decision, they only explain in `llm status`/`llm generate` what changed.
 
 The cache also stores the values of the input parts themselves (`input_values`) — from them
 the next run in revision mode shows the model "before → after".
-The step's current files aren't part of the hash: they are revision context, not input —
+The step's current files aren't part of the hash: they are context, not input —
 a manual edit of a file doesn't make the step `stale`.
 
 **The hashing scheme version.** `cache.CACHE_HASH_VERSION` is written into every cache

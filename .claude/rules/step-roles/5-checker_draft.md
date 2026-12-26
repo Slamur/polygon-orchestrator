@@ -43,9 +43,10 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    Polygon's "Checker tests" (an input, the participant's output, the jury's answer, the
    expected verdict). Runs only with `checker.custom_needed: true` and a problem that isn't
    interactive (its checker judges the interactor's `tout`); in `STEP_ORDER` — after
-   `run_ok`: its local run needs the correct solutions. Input: `checker.cpp` (from
-   `checker_draft` or the author's; missing — an error), `custom_comparison_notes`, the
-   statement's input/output with the examples, `constraints.yaml` without TL/ML. Output:
+   `run_ok`: its local run needs the correct solutions. Input:
+   `custom_comparison_notes`, the statement's input/output format, `constraints.yaml` without
+   TL/ML. Context: `checker.cpp` (from `checker_draft` or the author's; missing — an error),
+   the legend, the examples. Output:
    `checker_tests.yaml` (`checks/checker_tests.parse_checker_tests`: `tests` — `covers`,
    `verdict` of `OK`/`WA`/`PE`/`FAIL`, `input`, `output`, `answer`; Polygon's `CRASHED` is
    `FAIL` here). What the model writes (`prompts/checker_tests/system.md`): for every

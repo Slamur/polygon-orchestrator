@@ -41,7 +41,7 @@ UNCERTAIN_STATUS = "uncertain"
 # of a step with an unchanged problem bumps it (`tests/test_cache_hash_version.py` pins the
 # hashes); the author then runs `llm accept` once per problem instead of paying for a rerun
 # of every step (`is_other_hash_version`).
-CACHE_HASH_VERSION = 0
+CACHE_HASH_VERSION = 1
 
 
 def _canonical_json(data: Any) -> str:
@@ -238,6 +238,9 @@ class CacheEntry:
     entries made before they appeared. `input_values` — the input itself by parts
     (`compute_input_values`): what changed since the last run is shown to the
     model in revision mode; `None` for entries made before it appeared.
+    `context_parts`/`context_values` — the same for the step's context: what the model saw
+    besides the input (the step's `context_inputs`); a change of it doesn't invalidate the
+    cache, only `llm status` names it and a revision shows it.
     `accepted` — the entry was made by
     `llm accept` (the current files were accepted without a model call), not by
     generation. `conflicts` — part of the model's response wasn't applied: the conflicts
@@ -259,6 +262,8 @@ class CacheEntry:
     accepted: bool = False
     conflicts: str | None = None
     hash_version: int = 0
+    context_parts: dict[str, str] | None = None
+    context_values: dict[str, Any] | None = None
 
 
 def is_other_hash_version(entry: CacheEntry) -> bool:

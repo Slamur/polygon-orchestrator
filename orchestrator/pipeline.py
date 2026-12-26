@@ -245,9 +245,16 @@ class _StepHashes:
     prompt_parts: dict[str, str]
     model: str
     input_values: dict[str, Any]
+    # What the model sees besides the input (`context_inputs` of the step), by parts: a
+    # change of it doesn't make the cache invalid.
+    context_values: dict[str, Any] = field(default_factory=dict)
     # Why the step reruns even with a valid cache (`forced_rerun_reason` of a solution
     # stage whose local run failed); `None` — the cache decides.
     forced_reason: str | None = None
+
+    @property
+    def context_parts(self) -> dict[str, str]:
+        return input_parts_from_values(self.context_values)
 
 
 def _generate_command(step_name: str) -> str:
@@ -374,6 +381,11 @@ def _compute_step_hashes(
         prompt_parts=compute_prompt_parts(step_name, **prompt_kwargs),
         model=model_router.STEP_TO_MODEL[step_name],
         input_values=input_values,
+        context_values=(
+            compute_input_values(*module.context_inputs(problem_id, spec, upstream_artifacts))
+            if hasattr(module, "context_inputs")
+            else {}
+        ),
         forced_reason=forced_reason,
     )
 
@@ -422,6 +434,13 @@ def _stale_reason(entry: CacheEntry, hashes: _StepHashes, *, brief: bool = False
     if parts_unknown:
         reason += " (which parts — unknown: the cache entry predates per-part hashes)"
     return reason
+
+
+def _context_change(entry: CacheEntry, hashes: _StepHashes) -> str:
+    """What changed in the step's context since its last run, for a step that is a cache hit
+    all the same; empty — nothing (or the entry has no context)."""
+    changed = describe_changed_parts(entry.context_parts, hashes.context_parts)
+    return f"context changed: {', '.join(changed)}" if changed else ""
 
 
 def _freshness_unknown(
@@ -483,7 +502,7 @@ def _revision_for_step(
     problems_dir: Path,
 ) -> StepRevision | None:
     """Revision mode if the step's files exist on disk; otherwise `None` (from scratch).
-    What changed in the input — by the `input_values` of the cache entry; a change of the model and
+    What changed in the input and the context — by the values in the cache entry; a change of the model and
     the prompts/documents — only by name (`other_changes`)."""
     current = module.current_artifacts(problem_id, spec, problems_dir=problems_dir)
     if not current:
@@ -499,8 +518,10 @@ def _revision_for_step(
         current_paths=current,
         # The parts of another hashing scheme would show changes that didn't happen.
         previous_input_values=(
-            cache_entry.input_values
-            if cache_entry is not None and not is_other_hash_version(cache_entry)
+            {**cache_entry.input_values, **(cache_entry.context_values or {})}
+            if cache_entry is not None
+            and cache_entry.input_values is not None
+            and not is_other_hash_version(cache_entry)
             else None
         ),
         other_changes=other_changes,
@@ -1169,6 +1190,8 @@ def accept_steps(
     (`not run` — never generated), steps with `status: uncertain`
     (a failure due to missing data must surface until the spec is fixed) and
     steps with unresolved conflicts (the conflicts directory is still in place).
+    A step that is a cache hit with a changed context gets the current context into its
+    entry, so that `llm status` stops naming the change.
     A step with resolved conflicts (the directory is deleted) is accepted even if
     its input didn't change. An unapplied saved response of an accepted step
     is deleted.
@@ -1359,7 +1382,7 @@ def _cache_status_of_step(
             return StepStatus(
                 step_name, STATUS_FAILED, "the last local run failed — see its report"
             )
-        return StepStatus(step_name, STATUS_CACHE_HIT)
+        return StepStatus(step_name, STATUS_CACHE_HIT, _context_change(cache_entry, hashes))
     return StepStatus(step_name, STATUS_STALE, _stale_reason(cache_entry, hashes))
 
 
@@ -1374,8 +1397,12 @@ def _accept_step(
     current = _status_of_step(
         problem_id, step_name, cache_entry, hashes, artifact_present, problems_dir
     )
+    context_change = ""
     if current.state == STATUS_CACHE_HIT:
-        return current
+        assert cache_entry is not None
+        context_change = _context_change(cache_entry, hashes)
+        if not context_change:
+            return current
     if step_name in GATE_STEPS:
         # A local run is a check, not files to accept: 'llm generate' runs it.
         return current
@@ -1399,6 +1426,9 @@ def _accept_step(
             )
         accepted_detail = f"conflicts resolved ({cache_entry.conflicts} deleted)"
         accepted_brief = ""
+    elif context_change:
+        accepted_detail = context_change
+        accepted_brief = "context changed"
     elif current.state == STATUS_UNKNOWN:
         assert cache_entry is not None
         accepted_detail = f"was unknown: {describe_hash_version(cache_entry)}"
@@ -1446,6 +1476,8 @@ def _save_accepted_entry(
             input_parts=hashes.input_parts,
             prompt_parts=hashes.prompt_parts,
             input_values=hashes.input_values,
+            context_parts=hashes.context_parts,
+            context_values=hashes.context_values,
             accepted=True,
         ),
         problems_dir=problems_dir,

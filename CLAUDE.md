@@ -210,8 +210,15 @@ the user can see it) in the same PR.
 
 ## Core principles
 
-- Each generative step is a pure function (spec + results of previous
-  steps) → artifacts + an uncertainty report. With the same input the model is
+- What a step sees is split into its **input** — what changes its decision, hashed: a change
+  reruns the step — and its **context** — what the model sees too, but what doesn't rerun
+  the step by itself (the legend and the examples for everyone but `statement_draft`, code a
+  local run checks anyway, the step's current files). Where a result has a mechanical check
+  (a local run), the rerun is caused by the failing run, not by a hash change. So a step is
+  deliberately not a pure function of everything the model sees: a small edit of one part
+  doesn't rerun the reasoning about the rest; a full rerun — `--force`
+  (`.claude/rules/steps.md`, "Input and context").
+- A generative step gives artifacts + an uncertainty report. With the same input the model is
   not called (cache by the hash of the input, prompts, attached documents and the model);
   with a changed one — it revises the current files rather than writing from scratch; the response
   is applied like a `git merge`, whatever cannot be applied goes to conflicts.

@@ -32,11 +32,11 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
 3. **Test preparation** — three steps: the substantive part separate from
    the voluminous one, so that no model call does both at once.
    - **`tests_plan`** — input: the spec's `generation` section + the input format from
-     `statement_draft` (`formal_input_sketch`, `indexing`, the examples' input —
+     `statement_draft` (`formal_input_sketch`, `indexing` —
      there is no separate `generation.input_shape` field in the spec, so as not to
-     duplicate the input format description) + `legend_sketch` + the fixed
+     duplicate the input format description) + the fixed
      limits from step 2 without TL/ML + (if the `solutions` section is set in the spec)
-     `solutions.algorithm_hint`.
+     `solutions.algorithm_hint`. Context: `legend_sketch`, the examples' input.
      The model's output: the test design `authoring/tests_design.yaml` in the
      `templates/tests_design_format.yaml` format — generators (name, parameters with
      types, what they read and print, the algorithm) and ideas: for each spec item
@@ -96,7 +96,7 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      input part: editing one plan entry — editing one generator in
      revision mode, editing the plan's tests doesn't touch the step) + the input format from
      `statement_draft` + `constraints.yaml` without TL/ML (the input guarantees
-     the generator must respect). Output: `generators/<name>.cpp` for
+     the generator must respect). Context: the examples' input. Output: `generators/<name>.cpp` for
      each generator of the plan (based on `generators/*.cpp` from the spec's
      references); missing ones are requested again, about generators outside the plan and
      `opt<T>(...)` parameters differing from the plan — `plan_mismatch` notes.
@@ -151,8 +151,9 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      (`solutions_check.Gate.current_survivors`: only of a passed run whose input is still
      the same). No survivors — `skipped`. Input: the survivors (name, verdict, the
      uncaught groups, code), the
-     main solution, the input format and the legend, `algorithm_hint`, `constraints.yaml`
-     without TL/ML. The current plan, the survivors' local times and the TL are the
+     input format, `algorithm_hint`, `constraints.yaml`
+     without TL/ML. The main solution, the legend, the examples' input, the current plan, the
+     survivors' local times and the TL are the
      context of the call, not its input: the plan this step itself extends doesn't make it
      `stale`, and the same survivors after it — a cache hit, the model isn't called for
      them again; some of them caught — the rest are a new input. Output: the same

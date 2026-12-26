@@ -212,6 +212,8 @@ def test_save_and_load_cache_entry_roundtrip(tmp_path):
         "accepted": False,
         "conflicts": None,
         "hash_version": CACHE_HASH_VERSION,
+        "context_parts": None,
+        "context_values": None,
     }
 
 

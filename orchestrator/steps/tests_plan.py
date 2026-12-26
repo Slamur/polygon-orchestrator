@@ -47,7 +47,9 @@ from orchestrator.steps.base import (
     StepRevision,
     check_artifact_names,
     constraints_without_limits,
+    context_sections,
     existing_artifacts,
+    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -372,8 +374,8 @@ def _solutions_section_data(spec: ProblemSpec) -> dict[str, Any]:
 
 
 def _build_context_sections(spec: ProblemSpec) -> dict[str, Any]:
-    """The spec sections for rendering the prompt AND for the cache hash input — a single
-    assembly point (CLAUDE.md, "Caching by spec hash"): the `generation` section,
+    """The spec sections for rendering the prompt; the cache hash input and the context are
+    split from them (`hash_inputs`, `context_inputs`): the `generation` section,
     `solutions.algorithm_hint`, the input format from
     `statement_draft` (`base.statement_io_section`) and the legend — without the problem's essence
     the model can't propose its own tests for likely mistakes.
@@ -434,9 +436,19 @@ def hash_inputs(
     """What goes into the step's input hash: `(spec section, upstream artifacts)` —
     the shared source for `compute_input_hash` and the per-part hashes."""
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    return _build_context_sections(spec), {
+    return input_sections(_build_context_sections(spec)), {
         CONSTRAINTS_ARTIFACT: constraints_without_limits(constraints_yaml)
     }
+
+
+def context_inputs(
+    problem_id: str,
+    spec: ProblemSpec,
+    upstream_artifacts: dict[str, Any] | None = None,
+) -> tuple[Any, dict[str, Any] | None]:
+    """What the model sees besides the input, in the form of `hash_inputs`: the legend and the examples' input.
+    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    return context_sections(_build_context_sections(spec)), None
 
 
 def extra_context_documents(
@@ -543,6 +555,7 @@ def run_step(
     }
     input_hash = compute_input_hash(problem_id, spec, upstream_artifacts)
     input_values = compute_input_values(*hash_inputs(problem_id, spec, upstream_artifacts))
+    context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
 
     def resolve_artifact_path(filename: str) -> Path:
         if filename == TESTS_PLAN_ARTIFACT:
@@ -568,6 +581,7 @@ def run_step(
         context=context,
         input_hash=input_hash,
         input_values=input_values,
+        context_values=context_values,
         revision=revision,
         saved_response=saved_response,
         resolve_artifact_path=resolve_artifact_path,

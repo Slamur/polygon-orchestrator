@@ -65,7 +65,9 @@ from orchestrator.steps.base import (
     StepRevision,
     artifact_filename,
     constraints_without_limits,
+    context_sections,
     directory_artifacts,
+    input_sections,
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
@@ -285,8 +287,8 @@ class Stage:
     # --- the input -----------------------------------------------------------------
 
     def _section(self, spec: ProblemSpec) -> dict[str, Any]:
-        """The spec sections for rendering the prompt AND for the cache hash input — a single
-        assembly point (CLAUDE.md, "Caching by spec hash"): the stage's part of
+        """The spec sections for rendering the prompt; the cache hash input and the context
+        are split from them (`hash_inputs`, `context_inputs`): the stage's part of
         `solutions`, `constraints.intended_complexity` and the statement from
         `statement_draft` in its input/output part (`base.statement_io_section`). Fields
         the stage doesn't use aren't taken: e.g. editing `known_wrong_approaches`
@@ -381,9 +383,11 @@ class Stage:
         upstream_artifacts: dict[str, Any] | None = None,
     ) -> tuple[Any, dict[str, Any] | None]:
         """What goes into the step's input hash: `(spec section, upstream artifacts)` —
-        `constraints.yaml` without TL/ML (tuning the TL doesn't invalidate the solutions)
-        and the code of each solution the stage builds on. The report of the local run
-        isn't part of it (see `forced_rerun_reason`)."""
+        `constraints.yaml` without TL/ML (tuning the TL doesn't invalidate the solutions);
+        for `ok` — also the code of the main solution, which it translates into the other
+        languages (the later stages only see the code they build on, `context_inputs`: their
+        local runs check the result). The report of the local run isn't part of it (see
+        `forced_rerun_reason`)."""
         if spec.solutions is None:
             raise ValueError(
                 f"Step '{self.STEP_NAME}' for '{problem_id}': {_SOLUTIONS_SECTION_SKIP}"
@@ -391,14 +395,35 @@ class Stage:
         constraints_yaml = constraints_without_limits(
             require_constraints_yaml(self.STEP_NAME, problem_id, upstream_artifacts)
         )
-        references = self._inputs(problem_id, upstream_artifacts)["references"]
         upstream = {CONSTRAINTS_ARTIFACT: constraints_yaml}
-        upstream.update({f"{SOLUTIONS_SUBDIR}/{name}": code for name, code in references.items()})
+        references = self._reference_parts(problem_id, upstream_artifacts)
+        if self.key == "ok":
+            upstream.update(references)
         if self.key == "groups":
             upstream["group results"] = self._inputs(problem_id, upstream_artifacts)[
                 "group_results"
             ]
-        return self._section(spec), upstream
+        return input_sections(self._section(spec)), upstream
+
+    def _reference_parts(
+        self, problem_id: str, upstream_artifacts: dict[str, Any] | None
+    ) -> dict[str, str]:
+        references = self._inputs(problem_id, upstream_artifacts)["references"]
+        return {f"{SOLUTIONS_SUBDIR}/{name}": code for name, code in references.items()}
+
+    def context_inputs(
+        self,
+        problem_id: str,
+        spec: ProblemSpec,
+        upstream_artifacts: dict[str, Any] | None = None,
+    ) -> tuple[Any, dict[str, Any] | None]:
+        """What the model sees besides the input, in the form of `hash_inputs`: the legend,
+        the examples and, except for `ok`, the code of the solutions the stage builds on. A
+        change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+        references = (
+            {} if self.key == "ok" else self._reference_parts(problem_id, upstream_artifacts)
+        )
+        return context_sections(self._section(spec)), references
 
     def compute_input_hash(
         self,
@@ -484,7 +509,7 @@ class Stage:
         context = {
             "problem_id": spec.problem_id,
             "stage": self.key,
-            **section,
+            **self._section(spec),
             "constraints_yaml": upstream[CONSTRAINTS_ARTIFACT],
             "references": inputs["references"],
             "local_run": inputs["local_run"],
@@ -539,6 +564,9 @@ class Stage:
             context=context,
             input_hash=self.compute_input_hash(problem_id, spec, upstream_artifacts),
             input_values=compute_input_values(section, upstream),
+            context_values=compute_input_values(
+                *self.context_inputs(problem_id, spec, upstream_artifacts)
+            ),
             revision=revision,
             saved_response=saved_response,
             resolve_artifact_path=resolve_artifact_path,
