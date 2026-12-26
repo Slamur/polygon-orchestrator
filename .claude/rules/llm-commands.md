@@ -82,6 +82,12 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   For `stale`, it shows what exactly changed (a spec field, an upstream artifact,
   a prompt or an attached document, the model) — from the hashes of the input parts
   that the cache stores next to the overall hashes.
+  `unknown` — the entry was written by another version of the hashing scheme (after an
+  upgrade of the orchestrator, `.claude/rules/steps.md`, "The hashing scheme version"):
+  whether the step is up to date can't be told. `llm generate`/`llm tutorial` stop on such
+  steps before calling the model and say what to do: `llm accept` — and before it
+  `llm generate --force --step ...` for the steps affected by edits made after the last
+  `llm generate`, since `accept` would accept those edits too.
 - `orchestrator <problem> llm apply [--step NAME]` — without model
   calls: applies responses saved by `llm generate` but not
   applied. The model's response (except `uncertain`) is saved to
@@ -97,7 +103,7 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   suggesting `llm generate`. `llm status` shows unapplied
   responses.
 - `orchestrator <problem> llm accept [--step NAME]` — without model
-  calls: accepts the current artifacts of `stale` steps as up to date
+  calls: accepts the current artifacts of `stale` and `unknown` steps as up to date
   (overwrites their cache with the current hashes, `accepted: true`). For cases
   where something changed that shouldn't change the result (refactoring
   prompts/templates), or the author has already fixed the files by hand and adjusted the

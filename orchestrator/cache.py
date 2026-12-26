@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,13 @@ REVISE_PROMPT = "revise.md.j2"
 # "Caching by spec hash", item 3): a failure due to missing data must
 # surface on every run until the author fixes the spec.
 UNCERTAIN_STATUS = "uncertain"
+
+# The version of the hashing scheme: what the steps' `hash_inputs` put into the input hash.
+# Hashes of different versions aren't comparable, so any change that alters the input hash
+# of a step with an unchanged problem bumps it (`tests/test_cache_hash_version.py` pins the
+# hashes); the author then runs `llm accept` once per problem instead of paying for a rerun
+# of every step (`is_other_hash_version`).
+CACHE_HASH_VERSION = 0
 
 
 def _canonical_json(data: Any) -> str:
@@ -236,7 +243,9 @@ class CacheEntry:
     generation. `conflicts` — part of the model's response wasn't applied: the conflicts
     directory relative to the problem directory (`steps.base._write_conflicts`);
     such an entry isn't a cache hit until the author resolves the conflicts and
-    runs `llm accept`.
+    runs `llm accept`. `hash_version` — the hashing scheme of the entry
+    (`CACHE_HASH_VERSION`), set when the entry is saved; 0 for entries made before it
+    appeared.
     """
 
     input_hash: str
@@ -249,6 +258,21 @@ class CacheEntry:
     input_values: dict[str, Any] | None = None
     accepted: bool = False
     conflicts: str | None = None
+    hash_version: int = 0
+
+
+def is_other_hash_version(entry: CacheEntry) -> bool:
+    """The entry was written by another hashing scheme: a different `input_hash` doesn't
+    mean that the step's input changed."""
+    return entry.hash_version != CACHE_HASH_VERSION
+
+
+def describe_hash_version(entry: CacheEntry) -> str:
+    return f"cache written by hashing scheme v{entry.hash_version}, current v{CACHE_HASH_VERSION}"
+
+
+def _with_current_hash_version(entry: CacheEntry) -> CacheEntry:
+    return replace(entry, hash_version=CACHE_HASH_VERSION)
 
 
 def _cache_file_path(problem_id: str, step_name: str, *, problems_dir: Path = PROBLEMS_DIR) -> Path:
@@ -289,11 +313,15 @@ def save_cache_entry(
     *,
     problems_dir: Path = PROBLEMS_DIR,
 ) -> None:
-    """Overwrites `problems/<problem_id>/.cache/<step_name>.json`."""
+    """Overwrites `problems/<problem_id>/.cache/<step_name>.json`; the entry's hashes are
+    the ones just computed, so it gets the current `hash_version`."""
     path = _cache_file_path(problem_id, step_name, problems_dir=problems_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(asdict(entry), ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        json.dumps(
+            asdict(_with_current_hash_version(entry)), ensure_ascii=False, sort_keys=True, indent=2
+        )
+        + "\n",
         encoding="utf-8",
     )
 
@@ -354,6 +382,7 @@ def save_pending_response(
     *,
     problems_dir: Path = PROBLEMS_DIR,
 ) -> None:
+    pending = replace(pending, cache_entry=_with_current_hash_version(pending.cache_entry))
     path = _pending_response_path(problem_id, step_name, problems_dir=problems_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(

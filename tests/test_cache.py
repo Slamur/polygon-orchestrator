@@ -1,9 +1,11 @@
+import dataclasses
 import json
 from pathlib import Path
 
 import pytest
 
 from orchestrator.cache import (
+    CACHE_HASH_VERSION,
     CacheEntry,
     compute_input_hash,
     compute_input_parts,
@@ -193,7 +195,7 @@ def test_save_and_load_cache_entry_roundtrip(tmp_path):
     save_cache_entry("problem1", "constraints_pick", entry, problems_dir=tmp_path)
 
     loaded = load_cache_entry("problem1", "constraints_pick", problems_dir=tmp_path)
-    assert loaded == entry
+    assert loaded == dataclasses.replace(entry, hash_version=CACHE_HASH_VERSION)
 
     cache_file = tmp_path / "problem1" / ".cache" / "constraints_pick.json"
     assert cache_file.exists()
@@ -209,6 +211,7 @@ def test_save_and_load_cache_entry_roundtrip(tmp_path):
         "input_values": None,
         "accepted": False,
         "conflicts": None,
+        "hash_version": CACHE_HASH_VERSION,
     }
 
 

@@ -33,9 +33,11 @@ from orchestrator.cache import (
     compute_prompt_hash,
     compute_prompt_parts,
     describe_changed_parts,
+    describe_hash_version,
     discard_pending_response,
     input_parts_from_values,
     is_cache_valid,
+    is_other_hash_version,
     load_cache_entry,
     load_pending_response,
     save_cache_entry,
@@ -159,6 +161,10 @@ OUTCOME_FAILED = "failed"
 # Not a step: the steps after `tests_survivors` run again (`_survivor_rounds`), or the steps
 # a failed local run reported on revise with its report (`_revising_steps`).
 OUTCOME_RECHECK = "recheck"
+
+# Not a step: the `StepOutcome.step_name` of the check before the first step
+# (`_hash_version_outcome`).
+CACHE_CHECK = "step cache"
 
 
 @dataclass
@@ -399,6 +405,10 @@ def _stale_reason(entry: CacheEntry, hashes: _StepHashes, *, brief: bool = False
     ):
         if old_hash == new_hash:
             continue
+        if old_hash == entry.input_hash and is_other_hash_version(entry):
+            # The parts of different schemes aren't comparable.
+            reasons.append(describe_hash_version(entry))
+            continue
         if brief:
             reasons.append(summary)
             continue
@@ -412,6 +422,56 @@ def _stale_reason(entry: CacheEntry, hashes: _StepHashes, *, brief: bool = False
     if parts_unknown:
         reason += " (which parts — unknown: the cache entry predates per-part hashes)"
     return reason
+
+
+def _freshness_unknown(
+    step_name: str, entry: CacheEntry | None, hashes: _StepHashes, artifact_present: bool
+) -> bool:
+    """The step's cache entry would decide whether to run it, but another hashing scheme
+    wrote it (`cache.CACHE_HASH_VERSION`): only the author can say whether the files are up
+    to date. Not for an entry that isn't a valid cache with any hashes (`uncertain`,
+    conflicts, no artifact, a failed local run to revise with) — `llm accept` doesn't
+    accept most of those, so stopping on them would be forever — and not for the local
+    runs: they just run again, without the model."""
+    return (
+        entry is not None
+        and is_other_hash_version(entry)
+        and step_name not in GATE_STEPS
+        and entry.status != UNCERTAIN_STATUS
+        and entry.conflicts is None
+        and artifact_present
+        and hashes.forced_reason is None
+    )
+
+
+def _hash_version_outcome(
+    outcome_name: str,
+    entries: dict[str, CacheEntry],
+    problem_id: str,
+    problems_dir: Path,
+    *,
+    only_step: str | None,
+) -> StepOutcome:
+    """Why the pipeline stops instead of running the steps of `entries`
+    (`_freshness_unknown`), and what the author does about it."""
+    command = f"orchestrator {problem_address(problems_dir, problem_id)}"
+    schemes = sorted({describe_hash_version(entry) for entry in entries.values()})
+    accept = "llm accept" + (f" --step {only_step}" if only_step is not None else "")
+    rerun = (
+        "llm tutorial --force"
+        if only_step in ON_DEMAND_STEPS
+        else f"llm generate --force --step {only_step or 'STEP'}"
+    )
+    lines = [
+        f"{', '.join(entries)}: {'; '.join(schemes)} — whether these steps are up to date is "
+        "unknown, the model is not called",
+        f"run '{command} llm status', then '{command} {accept}'",
+        "if the spec or files were edited after the last 'llm generate', first rerun the "
+        f"affected steps ('{command} {rerun}'): 'llm accept' would accept those edits as up "
+        "to date too",
+        "a step with unresolved conflicts must be resolved first: 'llm accept' doesn't accept it",
+    ]
+    return StepOutcome(outcome_name, OUTCOME_ERROR, "\n      ".join(lines))
 
 
 def _revision_for_step(
@@ -437,7 +497,12 @@ def _revision_for_step(
             other_changes.extend(changed or ["prompt templates or attached documents"])
     return StepRevision(
         current_paths=current,
-        previous_input_values=cache_entry.input_values if cache_entry is not None else None,
+        # The parts of another hashing scheme would show changes that didn't happen.
+        previous_input_values=(
+            cache_entry.input_values
+            if cache_entry is not None and not is_other_hash_version(cache_entry)
+            else None
+        ),
         other_changes=other_changes,
     )
 
@@ -670,6 +735,11 @@ def run_pipeline(
     model call (`LLMCallError`: a timeout, a CLI/API error). A spec validation error (`SpecValidationError`) isn't
     propagated outward either — it's recorded in `result.spec_error`, and the CLI prints
     it instead of the steps' results.
+
+    A cache entry written by another hashing scheme (`_freshness_unknown`) stops the
+    pipeline before the first step, and again before a step whose entry becomes relevant
+    only during the run (`tests_survivors` — after the local runs); `force`/`fresh` don't
+    look at the cache, so they don't stop.
     """
     try:
         spec = load_problem_spec(problem_id, problems_dir=problems_dir)
@@ -683,6 +753,24 @@ def run_pipeline(
         steps_to_run = [only_step]
     else:
         steps_to_run = LLM_STEPS if apply_pending else STEP_ORDER
+
+    if not (force or fresh or apply_pending):
+        checked = [s for s in steps_to_run if s != SURVIVORS_STEP or survivor_rounds > 0]
+        outdated = _steps_of_other_hash_version(
+            problem_id,
+            checked,
+            prompts_dir=prompts_dir,
+            problems_dir=problems_dir,
+            templates_dir=templates_dir,
+        )
+        if outdated:
+            result.outcomes.append(
+                _hash_version_outcome(
+                    CACHE_CHECK, outdated, problem_id, problems_dir, only_step=only_step
+                )
+            )
+            result.stopped_uncertain = True
+            return result
 
     def run_steps(steps: list[str], round_reasons: dict[str, str]) -> bool:
         """Runs `steps` into `result`; `False` — the pipeline is stopped. `round_reasons`
@@ -793,6 +881,20 @@ def run_pipeline(
                         OUTCOME_CONFLICT,
                         _conflicts_detail(problem_id, step_name, cache_entry, problems_dir)
                         + f" (or '{_generate_command(step_name)} --force' to call the model again)",
+                    )
+                )
+                result.stopped_uncertain = True
+                return False
+            elif not (force or fresh) and _freshness_unknown(
+                step_name, cache_entry, hashes, artifact_present
+            ):
+                result.outcomes.append(
+                    _hash_version_outcome(
+                        step_name,
+                        {step_name: cache_entry},
+                        problem_id,
+                        problems_dir,
+                        only_step=step_name,
                     )
                 )
                 result.stopped_uncertain = True
@@ -993,6 +1095,8 @@ STATUS_CONFLICT = "conflict"
 STATUS_SKIPPED_OPTIONAL = "skipped (optional)"
 STATUS_BLOCKED = "blocked"
 STATUS_FAILED = "failed"
+# The cache entry is of another hashing scheme (`_freshness_unknown`).
+STATUS_UNKNOWN = "unknown"
 
 # Additional StepStatus.state states for `orchestrator <problem> llm accept`.
 STATUS_ACCEPTED = "accepted"
@@ -1020,7 +1124,7 @@ def compute_step_statuses(
     problems_dir: Path = PROBLEMS_DIR,
     templates_dir: Path = TEMPLATES_DIR,
 ) -> tuple[list[StepStatus], str | None]:
-    """The status of each step for `problem_id`: cache hit / stale / not run /
+    """The status of each step for `problem_id`: cache hit / stale / unknown / not run /
     uncertain / blocked / skipped (optional) — without a single model call.
 
     Uses the same hashes (`_compute_step_hashes`) and `is_cache_valid` as
@@ -1035,7 +1139,7 @@ def compute_step_statuses(
     return _walk_steps(
         problem_id,
         _status_of_step,
-        only_step=None,
+        steps=LLM_STEPS,
         prompts_dir=prompts_dir,
         problems_dir=problems_dir,
         templates_dir=templates_dir,
@@ -1058,6 +1162,9 @@ def accept_steps(
     by hand: after that `llm generate` reruns only the steps
     whose input changes after the acceptance.
 
+    A step whose cache entry is of another hashing scheme (`unknown`) is accepted too: its
+    entry gets the current hashes and version.
+
     Not accepted: steps without an artifact on disk, steps without a cache entry
     (`not run` — never generated), steps with `status: uncertain`
     (a failure due to missing data must surface until the spec is fixed) and
@@ -1075,18 +1182,46 @@ def accept_steps(
     return _walk_steps(
         problem_id,
         _accept_step,
-        only_step=only_step,
+        steps=LLM_STEPS if only_step is None else [only_step],
         prompts_dir=prompts_dir,
         problems_dir=problems_dir,
         templates_dir=templates_dir,
     )
 
 
+def _steps_of_other_hash_version(
+    problem_id: str,
+    steps: list[str],
+    *,
+    prompts_dir: Path,
+    problems_dir: Path,
+    templates_dir: Path,
+) -> dict[str, CacheEntry]:
+    """The cache entries of `steps` that stop the run (`_freshness_unknown`). A step whose
+    input can't be read yet isn't among them: the run checks it again when it gets there."""
+    outdated: dict[str, CacheEntry] = {}
+
+    def visit(problem_id, step_name, entry, hashes, artifact_present, problems_dir):
+        if _freshness_unknown(step_name, entry, hashes, artifact_present):
+            outdated[step_name] = entry
+        return StepStatus(step_name, "")
+
+    _walk_steps(
+        problem_id,
+        visit,
+        steps=steps,
+        prompts_dir=prompts_dir,
+        problems_dir=problems_dir,
+        templates_dir=templates_dir,
+    )
+    return outdated
+
+
 def _walk_steps(
     problem_id: str,
     visit,
     *,
-    only_step: str | None,
+    steps: list[str],
     prompts_dir: Path,
     problems_dir: Path,
     templates_dir: Path,
@@ -1103,7 +1238,7 @@ def _walk_steps(
     statuses: list[StepStatus] = []
     upstream_artifacts: dict[str, Any] = {}
 
-    for step_name in LLM_STEPS if only_step is None else [only_step]:
+    for step_name in steps:
         module = _STEP_MODULES[step_name]
 
         skip_detail = _optional_skip_detail(step_name, spec, problem_id, problems_dir)
@@ -1213,6 +1348,12 @@ def _cache_status_of_step(
         return StepStatus(step_name, STATUS_STALE, "artifact is missing on disk")
     if hashes.forced_reason is not None:
         return StepStatus(step_name, STATUS_STALE, hashes.forced_reason)
+    if _freshness_unknown(step_name, cache_entry, hashes, artifact_present):
+        return StepStatus(
+            step_name,
+            STATUS_UNKNOWN,
+            f"{describe_hash_version(cache_entry)}: freshness unknown, run 'llm accept'",
+        )
     if is_cache_valid(cache_entry, hashes.input_hash, hashes.prompt_hash, hashes.model):
         if step_name in GATE_STEPS and cache_entry.status == GATE_FAILED:
             return StepStatus(
@@ -1257,6 +1398,10 @@ def _accept_step(
                 "conflicts resolved, but the artifact is missing on disk",
             )
         accepted_detail = f"conflicts resolved ({cache_entry.conflicts} deleted)"
+        accepted_brief = ""
+    elif current.state == STATUS_UNKNOWN:
+        assert cache_entry is not None
+        accepted_detail = f"was unknown: {describe_hash_version(cache_entry)}"
         accepted_brief = ""
     elif current.state != STATUS_STALE or not artifact_present:
         detail = current.detail or "the step has never been generated"
