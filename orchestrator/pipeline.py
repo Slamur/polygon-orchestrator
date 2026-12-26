@@ -156,6 +156,38 @@ _STEP_UPSTREAM: dict[str, tuple[str, ...]] = {
     "tests_survivors": ("constraints_pick",),
 }
 
+# A step -> the steps whose files are its input, directly: for the forecast of `llm status`
+# (`cascade.py`). Besides the artifacts above — a file of another step that the step reads
+# itself (`load_inputs`), and the other steps that write the same artifact. The local runs
+# aren't here: they read almost everything and call no model.
+STEP_DEPENDENCIES: dict[str, tuple[str, ...]] = {
+    step: tuple(
+        producer
+        for producer, name in _UPSTREAM_PRODUCERS.items()
+        if name in {_UPSTREAM_PRODUCERS[source] for source in sources}
+        and STEP_ORDER.index(producer) < STEP_ORDER.index(step)
+    )
+    for step, sources in _STEP_UPSTREAM.items()
+}
+# Only these steps hash what `constraints_from_spec` writes (`test_groups.GROUP_SCORING_FIELDS`,
+# the dependencies of the groups).
+_SCORING_STEPS = frozenset(
+    {
+        "scoring_table",
+        "tests_plan",
+        "tests_plan_from_design",
+        "test_script_draft",
+        SURVIVORS_STEP,
+    }
+)
+STEP_DEPENDENCIES = {
+    step: tuple(s for s in sources if s != "constraints_from_spec" or step in _SCORING_STEPS)
+    for step, sources in STEP_DEPENDENCIES.items()
+}
+STEP_DEPENDENCIES["scoring_table"] += ("statement_draft",)
+STEP_DEPENDENCIES["solutions_ok"] += ("solutions_main",)
+STEP_DEPENDENCIES[SURVIVORS_STEP] += ("solutions_slow", "solutions_wrong", "solutions_groups")
+
 # StepOutcome.status statuses:
 OUTCOME_CACHE_HIT = "cache_hit"
 OUTCOME_CONFIRMED = "confirmed"
@@ -714,6 +746,7 @@ def run_pipeline(
     fresh: bool = False,
     apply_pending: bool = False,
     only_step: str | None = None,
+    until_step: str | None = None,
     tutorial_refs: list[str] | None = None,
     survivor_rounds: int = 1,
     revise_attempts: int = 0,
@@ -728,6 +761,9 @@ def run_pipeline(
     upstream artifacts it needs (`constraints.yaml`) are read from disk —
     it's assumed that the previous steps have already worked (see `cli.py`
     `run <problem_id> --step NAME`, which requires this by hand).
+
+    `until_step` (`--until`) — the steps up to this one, it included, as usual: the author looks
+    at the result before the steps after it run.
 
     `force=True` bypasses the cache completely — each needed step calls the model
     again, regardless of `input_hash`/`prompt_hash`. A step whose files
@@ -783,6 +819,8 @@ def run_pipeline(
         steps_to_run = [only_step]
     else:
         steps_to_run = LLM_STEPS if apply_pending else STEP_ORDER
+    if until_step is not None:
+        steps_to_run = steps_to_run[: steps_to_run.index(until_step) + 1]
 
     if not (force or fresh or apply_pending):
         checked = [s for s in steps_to_run if s != SURVIVORS_STEP or survivor_rounds > 0]
@@ -1145,6 +1183,8 @@ class StepStatus:
     # A short form of `detail` for the console if the full one is long (the full one is in the
     # report); empty — the console gets `detail`.
     brief: str = ""
+    # Of a `stale` step — the changed parts of its input, if the cache entry has them.
+    changed_parts: list[str] = field(default_factory=list)
 
 
 def compute_step_statuses(
@@ -1392,7 +1432,12 @@ def _cache_status_of_step(
                 step_name, STATUS_FAILED, "the last local run failed — see its report"
             )
         return StepStatus(step_name, STATUS_CACHE_HIT, _context_change(cache_entry, hashes))
-    return StepStatus(step_name, STATUS_STALE, _stale_reason(cache_entry, hashes))
+    return StepStatus(
+        step_name,
+        STATUS_STALE,
+        _stale_reason(cache_entry, hashes),
+        changed_parts=describe_changed_parts(cache_entry.input_parts, hashes.input_parts),
+    )
 
 
 def _accept_step(

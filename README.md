@@ -441,9 +441,10 @@ groups from the spec, `statement_draft` marks `scoring.yaml` and the table `.rem
 
 | Command | What it does | Model |
 |---|---|---|
-| `llm status` | A "step → cache hit / stale / unknown / not run / uncertain / conflict" table; for `stale` — what exactly changed | no |
+| `llm status` | A "step → cache hit / stale / unknown / not run / uncertain / conflict" table; for `stale` — what exactly changed. Below it — how many calls (strong / medium model) the next `llm generate` makes, and an upper bound of the cascade: which up-to-date steps may become `stale` if the steps before them rewrite their files | no |
 | `llm generate` | A run of all steps; those valid by the cache are skipped | **yes** |
 | `llm generate --step NAME` | Only one step | **yes** |
+| `llm generate --until STEP` | The steps up to `STEP` (included): look at the result, then let the rest run | **yes** |
 | `llm generate --force` | Ignore the cache, revise the current files again | **yes** |
 | `llm generate --fresh` | From scratch, without showing the model the current files | **yes** |
 | `llm generate --survivor-rounds N` | Up to N rounds of tests for uncaught wrong solutions (default 1, 0 — none) | **yes** |
