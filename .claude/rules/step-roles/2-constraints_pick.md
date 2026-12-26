@@ -4,6 +4,9 @@ paths:
   - "prompts/constraints_pick/**"
   - "tests/test_step_constraints_pick.py"
   - "orchestrator/steps/limits_from_constraints.py"
+  - "orchestrator/steps/constraints_from_spec.py"
+  - "orchestrator/author_constraints.py"
+  - "tests/test_author_constraints.py"
   - "prompts/limits_from_constraints/**"
   - "tests/test_step_limits_from_constraints.py"
   - "orchestrator/steps/validator_tests.py"
@@ -18,7 +21,7 @@ paths:
   - "tests/test_prompts_doc_sync.py"
 ---
 
-# Role of each generative step, item 2: `constraints_pick`, `limits_from_constraints`, `validator_tests`
+# Role of each generative step, item 2: `constraints_pick`, `constraints_from_spec`, `limits_from_constraints`, `validator_tests`
 
 Common to all steps (revision mode, conflicts, cache, escalation,
 suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
@@ -28,7 +31,7 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    of all `intended_complexity` and `complexity_reasoning`, + the input format from
    `statement_draft` (`formal_input_sketch`, `indexing` —
    the source of the reading order for the validator; the legend isn't passed). Context: the
-   examples' input. Output:
+   examples' input, TL/ML and the groups' `dependencies`, points and policies. Output:
    fixed variable ranges, TL/ML, the split into test
    groups (in `constraints.yaml`, including the `validator` section —
    `constants`/`checks`, describing what exactly the validator must check,
@@ -65,7 +68,20 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    points, when `test_groups_hint` gives points to every group), `validator.groups`
    names only listed groups, each once, and isn't there without `test_groups`; a
    group's `variables` name only the spec's variables, within their numeric bounds.
-   After `constraints_pick` comes the mechanical step **`limits_from_constraints`**
+   The values the author sets and nobody decides anew — TL/ML (each if the spec sets it) and
+   the groups' `points` (if given), `dependencies`, `feedback_policy`, `points_policy` — the
+   orchestrator copies from the spec over the model's response, before this check
+   (`orchestrator/author_constraints.py`; the text is edited in place, only a changed
+   `test_groups` block loses its comments; both TL and ML are the author's — the `status` of
+   `limits` becomes `confirmed`). So they aren't an input of the step, and their later edits
+   are carried by the mechanical step **`constraints_from_spec`** right after it: its input is
+   only these values of the spec, it rewrites `constraints.yaml` when they changed (the
+   previous one — in `.llm_backup/`), so what `polygon pull` or the author wrote into the file
+   survives while the spec is the same. Why: changing the TL in the spec used to cost a strong
+   call to rewrite one number. A value the file has no place for (a group it doesn't list) is
+   a note, not an error. A TL set back to `null` stays in the file: the model proposes another
+   one only on `--force`. The spec sets none of them — skipped.
+   After them comes the mechanical step **`limits_from_constraints`**
    (without the model, `step_order.MECHANICAL_STEPS`): it writes `limits.yaml` —
    the problem's actual TL/ML, which `polygon push` uploads and
    `polygon pull` updates — from the TL/ML of `constraints.yaml`. Its input is only these

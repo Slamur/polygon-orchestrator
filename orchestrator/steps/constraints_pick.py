@@ -10,8 +10,10 @@ from typing import Any
 
 import yaml
 
+from orchestrator.author_constraints import apply_author_values, author_values
 from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
 from orchestrator.cache import compute_input_values
+from orchestrator.limits import MEMORY_KEY, TIME_KEY
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import authoring_path
 from orchestrator.references import reference_documents
@@ -37,7 +39,12 @@ from orchestrator.steps.base import (
     statement_io_section,
     with_default_lists,
 )
-from orchestrator.test_groups import TEST_GROUPS_KEY, TestGroupsError, parse_test_groups
+from orchestrator.test_groups import (
+    GROUP_AUTHOR_FIELDS,
+    TEST_GROUPS_KEY,
+    TestGroupsError,
+    parse_test_groups,
+)
 
 STEP_NAME = "constraints_pick"
 
@@ -59,6 +66,25 @@ def _build_context_sections(spec: ProblemSpec) -> dict[str, Any]:
         ),
         "statement": statement_io_section(spec, include_output_and_legend=False),
     }
+
+
+def _split_author_values(section: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The `constraints` section in two: what the step decides by, and the author's values the
+    orchestrator copies into `constraints.yaml` itself (`orchestrator/author_constraints.py`):
+    TL/ML and the groups' dependencies, points and policies."""
+    limits = (TIME_KEY, MEMORY_KEY)
+    groups = section["test_groups_hint"]
+    decided = {key: value for key, value in section.items() if key not in limits}
+    decided["test_groups_hint"] = [
+        {key: value for key, value in group.items() if key not in GROUP_AUTHOR_FIELDS}
+        for group in groups
+    ]
+    copied: dict[str, Any] = {key: section[key] for key in limits}
+    if groups:
+        copied["test_groups_hint"] = [
+            {key: group[key] for key in ("name", *GROUP_AUTHOR_FIELDS)} for group in groups
+        ]
+    return decided, copied
 
 
 # The full points of a problem with test groups.
@@ -163,6 +189,32 @@ def _validator_groups_errors(validator_groups: Any, names: list[str]) -> list[st
     return errors
 
 
+def set_author_values(
+    spec: ProblemSpec,
+) -> Callable[[dict[str, str]], tuple[dict[str, str], list[dict[str, Any]]]]:
+    """`postprocess_artifacts` of the step: `set_spec_problem_id` and the author's TL/ML and
+    group scoring over the model's response (`author_constraints.apply_author_values`)."""
+    set_problem_id_in = set_spec_problem_id(spec.problem_id)
+    values = author_values(spec)
+
+    def postprocess(artifacts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
+        artifacts, notes = set_problem_id_in(artifacts)
+        text = artifacts.get(CONSTRAINTS_ARTIFACT)
+        if text is None or (fixed := apply_author_values(text, values)) == text:
+            return artifacts, notes
+        note = {
+            "field": CONSTRAINTS_ARTIFACT,
+            "kind": "restored",
+            "explanation": (
+                "TL/ML or the groups' points, dependencies and policies differed from the "
+                "spec's — replaced by the orchestrator with the spec's"
+            ),
+        }
+        return {**artifacts, CONSTRAINTS_ARTIFACT: fixed}, [*notes, note]
+
+    return postprocess
+
+
 def set_spec_problem_id(
     problem_id: str, artifact: str | None = None
 ) -> Callable[[dict[str, str]], tuple[dict[str, str], list[dict[str, Any]]]]:
@@ -217,7 +269,8 @@ def hash_inputs(
     """What goes into the step's input hash: `(spec section, upstream artifacts)` —
     the shared source for `compute_input_hash` and the per-part hashes
     (`cache.compute_input_values`), so that they don't diverge."""
-    return input_sections(_build_context_sections(spec)), None
+    sections = input_sections(_build_context_sections(spec))
+    return {**sections, "constraints": _split_author_values(sections["constraints"])[0]}, None
 
 
 def context_inputs(
@@ -225,9 +278,11 @@ def context_inputs(
     spec: ProblemSpec,
     upstream_artifacts: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input.
-    A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
-    return context_sections(_build_context_sections(spec)), None
+    """What the model sees besides the input, in the form of `hash_inputs`: the examples' input
+    and the values the orchestrator copies itself (`author_constraints`). A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+    sections = _build_context_sections(spec)
+    author_part = _split_author_values(sections["constraints"])[1]
+    return {**context_sections(sections), "constraints": author_part}, None
 
 
 def primary_artifact_path(
@@ -327,7 +382,9 @@ def run_step(
 
     def validate_artifacts(artifacts: dict[str, str]) -> None:
         if CONSTRAINTS_ARTIFACT in artifacts:
-            check_test_groups_artifact(artifacts[CONSTRAINTS_ARTIFACT], spec)
+            # As it will be written: the author's values are over the model's.
+            text = apply_author_values(artifacts[CONSTRAINTS_ARTIFACT], author_values(spec))
+            check_test_groups_artifact(text, spec)
 
     return run_generative_step(
         step_name=STEP_NAME,
@@ -344,5 +401,5 @@ def run_step(
         templates_dir=templates_dir,
         validate_artifacts=validate_artifacts,
         extra_context_documents=extra_context_documents(spec, templates_dir=templates_dir),
-        postprocess_artifacts=set_spec_problem_id(spec.problem_id),
+        postprocess_artifacts=set_author_values(spec),
     )

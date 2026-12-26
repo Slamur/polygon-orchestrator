@@ -48,7 +48,12 @@ from orchestrator.steps.tests_plan import (
     load_tests_plan,
     plan_generators,
 )
-from orchestrator.test_groups import TestGroupsError, group_marker, parse_test_groups
+from orchestrator.test_groups import (
+    GROUP_AUTHOR_FIELDS,
+    TestGroupsError,
+    group_marker,
+    parse_test_groups,
+)
 
 STEP_NAME = "test_script_draft"
 
@@ -211,7 +216,9 @@ def hash_inputs(
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     plan = load_tests_plan(STEP_NAME, problem_id, upstream_artifacts)
     return {"generation": {"script_style": spec.generation.script_style}}, {
-        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml),
+        CONSTRAINTS_ARTIFACT: canonical_constraints(
+            constraints_yaml, group_fields=GROUP_AUTHOR_FIELDS
+        ),
         f"{TESTS_PLAN_ARTIFACT}: generators": dump_plan_part(_generator_signatures(plan)),
         f"{TESTS_PLAN_ARTIFACT}: constants": dump_plan_part(plan.get("constants") or []),
         f"{TESTS_PLAN_ARTIFACT}: tests": dump_plan_part(plan.get("tests")),

@@ -31,6 +31,15 @@ TEST_GROUPS_KEY = "test_groups"
 _GROUP_MARKER = re.compile(r"(?:^|\s)-group=(\S*)(?=\s|$)")
 _HINT_FIELDS = frozenset(TestGroupHint.model_fields)
 
+# The fields of a group by who needs them; together — all of `TestGroupHint` (a test checks
+# it). A step hashes the first ones always, the others — only if they change its decision
+# (`steps.base.canonical_constraints`).
+GROUP_LIMIT_FIELDS = ("name", "variables", "special_property")
+GROUP_DEPENDENCY_FIELDS = ("dependencies",)
+GROUP_SCORING_FIELDS = ("points", "feedback_policy", "points_policy")
+# What the orchestrator copies from the spec itself (`orchestrator/author_constraints.py`).
+GROUP_AUTHOR_FIELDS = (*GROUP_DEPENDENCY_FIELDS, *GROUP_SCORING_FIELDS)
+
 
 class TestGroupsError(ValueError):
     """`constraints.yaml` has `test_groups`, but they can't be read or are invalid."""

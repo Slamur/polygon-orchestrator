@@ -608,8 +608,9 @@ def test_groups_go_to_prompt_hash_and_scoring_texts_are_written(groups_spec, tmp
 
     user_prompt = mock_call.call_args.args[2]
     assert "## Test groups (subtasks)" in user_prompt
-    assert "- subtask 1: points None; variables N (max 10);" in user_prompt
-    assert "dependencies none; feedback_policy icpc" in user_prompt
+    assert "- subtask 1: variables N (max 10); special_property" in user_prompt
+    # Filled in by `scoring_table`, the model doesn't see them.
+    assert "feedback_policy" not in user_prompt and "points" not in section["test_groups"][0]
     assert "- N — the number of vertices" in user_prompt
     assert "- scoring.yaml" in user_prompt
     documents = mock_call.call_args.kwargs.get("context_documents") or mock_call.call_args.args[3]

@@ -57,6 +57,7 @@ from orchestrator.steps.base import (
     with_default_lists,
 )
 from orchestrator.steps.constraints_pick import set_spec_problem_id
+from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
 
 STEP_NAME = "tests_plan"
 TESTS_PLAN_ARTIFACT = TESTS_PLAN_FILENAME
@@ -438,7 +439,9 @@ def hash_inputs(
     the shared source for `compute_input_hash` and the per-part hashes."""
     constraints_yaml = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     return input_sections(_build_context_sections(spec)), {
-        CONSTRAINTS_ARTIFACT: canonical_constraints(constraints_yaml)
+        CONSTRAINTS_ARTIFACT: canonical_constraints(
+            constraints_yaml, group_fields=GROUP_AUTHOR_FIELDS
+        )
     }
 
 

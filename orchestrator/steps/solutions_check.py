@@ -64,7 +64,7 @@ from orchestrator.steps.base import (
     StepRevision,
     input_file_hashes,
 )
-from orchestrator.test_groups import EXAMPLES_GROUP
+from orchestrator.test_groups import EXAMPLES_GROUP, GROUP_DEPENDENCY_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -140,7 +140,10 @@ class Gate:
             directory = problem_dir / dirname
             if directory.is_dir():
                 paths += sorted(p for p in directory.rglob("*") if p.is_file())
-        return {"judged": judged, "files": input_file_hashes(problem_dir, paths)}
+        # A group is judged only after the groups it depends on; its points and policies
+        # change only how the result is shown.
+        hashes = input_file_hashes(problem_dir, paths, group_fields=GROUP_DEPENDENCY_FIELDS)
+        return {"judged": judged, "files": hashes}
 
     def hash_inputs(
         self,

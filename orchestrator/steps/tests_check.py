@@ -90,6 +90,7 @@ from orchestrator.steps.solutions_check import (
     read_author_comment,
     save_run_report,
 )
+from orchestrator.test_groups import GROUP_AUTHOR_FIELDS
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,12 @@ def _digest(hashes: dict[str, str]) -> str:
     return hashlib.sha256(repr(sorted(hashes.items())).encode("utf-8")).hexdigest()
 
 
+def _file_hashes(problem_dir: Path, paths: list[Path]) -> dict[str, str]:
+    """`base.input_file_hashes`: the run checks the groups' number of tests against their
+    points, and identical tests — by the dependencies."""
+    return input_file_hashes(problem_dir, paths, group_fields=GROUP_AUTHOR_FIELDS)
+
+
 class TestsGate:
     """`run_tests` with the interface of the step modules (`pipeline._STEP_MODULES`)."""
 
@@ -168,7 +175,7 @@ class TestsGate:
         paths = _step_files(problem_dir, GENERATORS_STEP) + _step_files(
             problem_dir, TEST_SCRIPT_STEP
         )
-        return {"files": input_file_hashes(problem_dir, paths + _other_files(problem_dir))}
+        return {"files": _file_hashes(problem_dir, paths + _other_files(problem_dir))}
 
     def hash_inputs(
         self,
@@ -224,15 +231,13 @@ class TestsGate:
         report = load_run_report(problem_id, self.STEP_NAME, problems_dir=problems_dir) or {}
         problem_dir = Path(problems_dir) / problem_id
         recorded = report.get("files") or {}
-        if recorded.get("other") != _digest(
-            input_file_hashes(problem_dir, _other_files(problem_dir))
-        ):
+        if recorded.get("other") != _digest(_file_hashes(problem_dir, _other_files(problem_dir))):
             return None
         changed = {
             step
             for step in REVISING_STEPS
             if recorded.get(step)
-            != _digest(input_file_hashes(problem_dir, _step_files(problem_dir, step)))
+            != _digest(_file_hashes(problem_dir, _step_files(problem_dir, step)))
         }
         if step_name in changed:
             return None
@@ -281,9 +286,9 @@ class TestsGate:
         issues, warnings, counts = _run(problem_dir)
         count = sum(counts.values())
         failed = bool(issues)
-        files = {"other": _digest(input_file_hashes(problem_dir, _other_files(problem_dir)))}
+        files = {"other": _digest(_file_hashes(problem_dir, _other_files(problem_dir)))}
         for step in REVISING_STEPS:
-            files[step] = _digest(input_file_hashes(problem_dir, _step_files(problem_dir, step)))
+            files[step] = _digest(_file_hashes(problem_dir, _step_files(problem_dir, step)))
         save_run_report(
             problem_id,
             self.STEP_NAME,

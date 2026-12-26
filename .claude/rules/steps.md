@@ -55,6 +55,9 @@ pipeline. What is context:
 - the code of the main solution — for `solutions_slow`, `solutions_wrong`,
   `solutions_groups` and `tests_survivors` (input only of `solutions_ok`, which translates
   it); the code of the other `ok` solutions — for `solutions_slow`, `solutions_wrong`;
+- the values the orchestrator itself copies from the spec into `constraints.yaml` — TL/ML and
+  the groups' points, `dependencies` and policies — for `constraints_pick`
+  (`.claude/rules/step-roles/2-constraints_pick.md`);
 - `validator.cpp` and `constraints.yaml` outside the `validator` section and the group
   names — for `validator_tests`; `checker.cpp` — for `checker_tests`.
 
@@ -128,9 +131,9 @@ used in `orchestrator/pipeline.py` before calling
 
 - the canonical JSON representation of the spec section the step depends on
   (`statement_draft` → the `statement_draft` section + `language` if it isn't
-  `ru` + `constraints.test_groups_hint` with the variables' names and descriptions if
-  the hint is set; `constraints_pick` →
-  the `constraints` section + the input format from `statement_draft`
+  `ru` + the names and limits of the groups of `constraints.test_groups_hint` with the
+  variables' names and descriptions if the hint is set; `constraints_pick` →
+  the `constraints` section without TL/ML and the groups' dependencies, points and policies + the input format from `statement_draft`
   (`formal_input_sketch`, `indexing` — an edit of the input format
   must invalidate `validator.cpp` too); `tests_plan` → the
   `generation` section + the same input format from `statement_draft` (an edit of the
@@ -151,7 +154,8 @@ used in `orchestrator/pipeline.py` before calling
   `statement_draft` (input and output format, `indexing`, for an interactive problem — the
   protocol) + `constraints.yaml` without TL/ML;
   `interactor_draft` → the `interactor` section + the input format and protocol from
-  `statement_draft`; the mechanical `limits_from_constraints` → only TL/ML
+  `statement_draft`; the mechanical `constraints_from_spec` → the
+  spec's TL/ML and groups' dependencies, points and policies; the mechanical `limits_from_constraints` → only TL/ML
   from `constraints.yaml`, without prompts and model; the mechanical `scoring_table` → the
   statement language, the test groups of `constraints.yaml` (name, points, dependencies,
   feedback and points policies), the text of `authoring/scoring.yaml` and the number of
@@ -163,7 +167,13 @@ used in `orchestrator/pipeline.py` before calling
   `constraints_pick` that changes no value reruns nothing. The model still gets the file as
   text, with the comments. The local runs hash the contents of the files they read, and
   `constraints.yaml` — in the same canonical form, but with TL/ML
-  (`base.input_file_hashes`);
+  (`base.input_file_hashes`). Of the test groups every step hashes the name and the limits
+  (`test_groups.GROUP_LIMIT_FIELDS`); the points and policies (`GROUP_SCORING_FIELDS`) — only
+  `tests_plan`, `test_script_draft`, `tests_survivors`, `scoring_table` and `run_tests` (the
+  number of tests of an `each_test` group must divide its points), the `dependencies`
+  (`GROUP_DEPENDENCY_FIELDS`) — these steps and the local runs of the solutions (a group is
+  judged after the groups it depends on). The model still sees all of them in the file. A
+  test checks that every field of a group is in one of these lists;
 - the hash of the contents of this step's prompt templates (`prompts/<step>/system.md` +
   `user.md.j2`) and of the documents attached to it (`templates/` and
   the spec's reference files) — if a prompt or a sample was edited, the cache must

@@ -400,7 +400,9 @@ Without `--draft`, an existing `spec.yaml` isn't overwritten.
 ### `llm` — generative steps
 
 The steps in order: `statement_draft` → `constraints_pick` →
-`limits_from_constraints` (mechanical, without the model) → `validator_tests` (the model
+`constraints_from_spec` (mechanical: the TL/ML and the test groups' points, dependencies and
+policies of the spec into `constraints.yaml` — editing them in the spec calls no model for
+it) → `limits_from_constraints` (mechanical, without the model) → `validator_tests` (the model
 writes `validator_tests.yaml`, boundary tests of every reading and check of the validator)
 → `run_validator_tests` (mechanical: the validator on them) → `tests_plan` (the test
 design `tests_design.yaml` from the model; the orchestrator builds the plan

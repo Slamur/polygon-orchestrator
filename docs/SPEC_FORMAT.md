@@ -179,6 +179,11 @@ constraints:
     # of this flag's value (the hint itself is already an explicit request). If
     # test_groups_needed: true and test_groups_hint isn't set — the steps stop as
     # uncertain before calling the model: they don't invent groups, set test_groups_hint.
+  # TL/ML and the groups' points, dependencies and policies are copied into constraints.yaml by
+  # the orchestrator: a new value reruns no model step for the limits (other points — only the
+  # steps the number of tests of a group depends on). A value set back to null stays in
+  # constraints.yaml as it was; for the model to propose another one —
+  # `llm generate --force --step constraints_pick`.
   time_limit_seconds: null           # [optional] if null — the model proposes, marking it as a black-box proposal
   memory_limit_mb: 256               # [optional], preferably a multiple of 256 (see prompts/rules/limits.md)
   uncertain_points:                  # [optional] what the author themselves isn't sure about — a focus for the step
