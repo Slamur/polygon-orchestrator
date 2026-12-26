@@ -77,10 +77,12 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    `skipped`. One call for all such groups, the strong model. Its input: the spec part of
    the other stages (`algorithm_hint`, `languages`, the statement's input/output,
    `intended_complexity`, `constraints.yaml` without TL/ML), the groups
-   to consider (the main solution's code — context), and how every solution of the earlier stages did on each group — `OK`, the
+   to consider. Context: the main solution's code and how every solution of the earlier stages did on each group — `OK`, the
    verdict of the group's first non-OK test or `not run`, without times
    (`solutions_check.GROUP_RESULTS_KEY` in each local run's report, taken only from a run
-   whose input is still current). For each group the model says in `notes`
+   whose input is still current). Why the results are context: they depend on timings and on
+   every test `tests_survivors` adds, and each such change used to cost a strong call; the
+   step reruns when the groups change or `run_groups` fails. For each group the model says in `notes`
    (`test_groups[<name>]`, `kind: suggestion`) whether it sees a solution specific to the
    group — an algorithm correct under its special property or a slower one fitting its
    bounds, not one a solution of the earlier stages already is — and writes it if so: at

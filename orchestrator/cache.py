@@ -41,7 +41,7 @@ UNCERTAIN_STATUS = "uncertain"
 # of a step with an unchanged problem bumps it (`tests/test_cache_hash_version.py` pins the
 # hashes); the author then runs `llm accept` once per problem instead of paying for a rerun
 # of every step (`is_other_hash_version`).
-CACHE_HASH_VERSION = 3
+CACHE_HASH_VERSION = 4
 
 
 def _canonical_json(data: Any) -> str:
