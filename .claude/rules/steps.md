@@ -55,6 +55,7 @@ pipeline. What is context:
 - the code of the main solution — for `solutions_slow`, `solutions_wrong`,
   `solutions_groups` and `tests_survivors` (input only of `solutions_ok`, which translates
   it); the code of the other `ok` solutions — for `solutions_slow`, `solutions_wrong`;
+- how every solution did on each test group — for `solutions_groups`;
 - the values the orchestrator itself copies from the spec into `constraints.yaml` — TL/ML and
   the groups' points, `dependencies` and policies — for `constraints_pick`
   (`.claude/rules/step-roles/2-constraints_pick.md`);

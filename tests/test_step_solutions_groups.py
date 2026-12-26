@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from orchestrator.cache import compute_input_values
 from orchestrator.model_router import ModelResponse
 from orchestrator.spec import load_spec
 from orchestrator.steps.solutions import GATES, STAGES
@@ -120,13 +121,42 @@ def test_wrong_stage_may_not_write_a_group_solution(spec, tmp_path):
     assert not (tmp_path / "my-task" / "solutions" / "wa_cpp_equal_draft.cpp").exists()
 
 
-def test_the_group_results_are_part_of_the_input(spec):
-    first = GROUPS.compute_input_hash("my-task", spec, _upstream())
-    same = GROUPS.compute_input_hash("my-task", spec, _upstream(results=dict(RESULTS)))
-    other = GROUPS.compute_input_hash(
-        "my-task", spec, _upstream(results={"tl_cpp_brute_draft.cpp": {"1": "OK"}})
-    )
-    assert first == same != other
+def _context(spec, upstream):
+    return compute_input_values(*GROUPS.context_inputs("my-task", spec, upstream))
+
+
+def test_the_group_results_are_context(spec):
+    results = {"tl_cpp_brute_draft.cpp": {"1": "OK"}}
+    before, after = _upstream(), _upstream(results=results)
+    hashes = [GROUPS.compute_input_hash("my-task", spec, up) for up in (before, after)]
+    assert hashes[0] == hashes[1]
+    assert _context(spec, before) != _context(spec, after)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("max: 15", "max: 20"), ("all values are equal", "all values are distinct")]
+)
+def test_the_limits_of_the_groups_are_input(spec, old, new):
+    assert old in CONSTRAINTS
+    before = GROUPS.compute_input_hash("my-task", spec, _upstream())
+    changed = _upstream(CONSTRAINTS.replace(old, new))
+    assert GROUPS.compute_input_hash("my-task", spec, changed) != before
+
+
+def test_a_failed_run_reruns_the_stage_with_its_report(spec, tmp_path):
+    failure = {
+        "name": "wa_cpp_equal_draft.cpp",
+        "status": "failed",
+        "unexpected": [],
+        "group_mismatches": ["group 2: WA, not passed"],
+    }
+    report = {"failures": [failure], "report": "llm_reports/run_groups.md", "comment": ""}
+    assert GROUPS.forced_rerun_reason("my-task", spec, _upstream()) is None
+    upstream = _upstream(local_run=report)
+    assert "run_groups" in GROUPS.forced_rerun_reason("my-task", spec, upstream)
+    response = ModelResponse(status="confirmed", artifacts={}, notes=[])
+    _, mock_call = _run(spec, tmp_path, response, upstream)
+    assert "group 2: WA, not passed" in mock_call.call_args.args[2]
 
 
 def _write_constraints(problem_dir: Path, text: str) -> None:

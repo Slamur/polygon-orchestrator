@@ -400,10 +400,6 @@ class Stage:
         references = self._reference_parts(problem_id, upstream_artifacts)
         if self.key == "ok":
             upstream.update(references)
-        if self.key == "groups":
-            upstream["group results"] = self._inputs(problem_id, upstream_artifacts)[
-                "group_results"
-            ]
         return input_sections(self._section(spec)), upstream
 
     def _reference_parts(
@@ -419,11 +415,16 @@ class Stage:
         upstream_artifacts: dict[str, Any] | None = None,
     ) -> tuple[Any, dict[str, Any] | None]:
         """What the model sees besides the input, in the form of `hash_inputs`: the legend,
-        the examples and, except for `ok`, the code of the solutions the stage builds on. A
-        change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
+        the examples, except for `ok` — the code of the solutions the stage builds on, and for
+        `groups` — how each solution did on each group: a borderline time verdict or a new
+        test changes these results, but not which groups a solution is looked for. A change of it doesn't rerun the step (`.claude/rules/steps.md`, "Input and context")."""
         references = (
             {} if self.key == "ok" else self._reference_parts(problem_id, upstream_artifacts)
         )
+        if self.key == "groups":
+            references["group results"] = self._inputs(problem_id, upstream_artifacts)[
+                "group_results"
+            ]
         return context_sections(self._section(spec)), references
 
     def compute_input_hash(

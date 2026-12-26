@@ -25,7 +25,7 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 # hashing scheme. The test failed — the scheme changed: bump `CACHE_HASH_VERSION` and
 # update both. The local runs aren't here: they don't depend on the version (they just run
 # again), and their hashes include the default testlib files.
-PINNED_VERSION = 3
+PINNED_VERSION = 4
 PINNED_INPUT_HASHES: dict[str, str] = {
     "statement_draft": "e36b90524c00194a47ca183ce0ed4583d340445a547ab31ea8c041709b7b8884",
     "constraints_pick": "dd0dd1246c75b790b8dd3318fbbab5416f46f524d285072e2fa334c5b3a7628b",
@@ -42,7 +42,7 @@ PINNED_INPUT_HASHES: dict[str, str] = {
     "checker_tests": "215aa84bec03622e69c6335eace3ab2c5a218a296e49e42ac464b648912a2c67",
     "solutions_slow": "bc31bb0fa6813d5a29958ca55ababaed5c5944f303be170a106f3b86dcc6793c",
     "solutions_wrong": "77c97c7a3a72977e6f99f585ca304693e481eb8bdb8888664e3b4201696ce4fe",
-    "solutions_groups": "e6cae63bc81dab34921649c628aac25e96f314c51ba665e191c74d033414b3e4",
+    "solutions_groups": "8df15f6b89fa9f3df90c0ed0d6dfd88539fe983ebc300268b7cb68fad2a89b88",
     "tests_survivors": "b25708985410c1c12a268b83a11f0ba4b1d60c054bc552f4ef12a49858ea065b",
     "tutorial_draft": "072820460c06087fa594d24eabf605ab1172eff4595ef797da0c4f4a2cf9545b",
     "statement_draft (interactive)": "1784d7049f09a0e7b5094cc0eeb616aeb71a5008a4bcb881203683d8b7ce2ce5",
@@ -60,7 +60,7 @@ PINNED_INPUT_HASHES: dict[str, str] = {
     "solutions_ok (interactive)": "1d3607258fb848f28a0785931c9c8978011b0101a66190b585fa763183420cfd",
     "solutions_slow (interactive)": "8d483887bbf485c8395776d59af6a569b4ae6c96bdc6187ccd7e04880f2803e5",
     "solutions_wrong (interactive)": "b5c6f5dd9042fa13e1524c64d90e3d246a58d12ee80bf82fad94906e5f3ebdb7",
-    "solutions_groups (interactive)": "b8c353d52a0c3d1f15c245378ac0af457d4762206933440530a863acc0544c0b",
+    "solutions_groups (interactive)": "db2d257b03368c9fae013755667179c12d17e8ab5cfb1ae867b79701adbb6765",
     "tests_survivors (interactive)": "b25708985410c1c12a268b83a11f0ba4b1d60c054bc552f4ef12a49858ea065b",
     "tutorial_draft (interactive)": "072820460c06087fa594d24eabf605ab1172eff4595ef797da0c4f4a2cf9545b",
 }
