@@ -74,7 +74,7 @@ STATUS_FAILED = "failed"
 GROUP_RESULTS_KEY = "group_results"
 # The version of what `.cache/<run>.report.json` records, part of the run's input: raised
 # when the report gets something new, so that the runs with an old report run again.
-REPORT_FORMAT = 2
+REPORT_FORMAT = 3
 
 
 # What the run reads besides the solutions — relative to the problem directory.
@@ -284,7 +284,7 @@ class Gate:
             s
             for s in judged_outcomes
             if s["status"] == STATUS_SURVIVED
-            or (s["status"] == STATUS_EXPECTED and s.get("uncaught_groups"))
+            or (s["status"] == STATUS_EXPECTED and (s.get("uncaught_groups") or s["borderline"]))
         ]
         failed = bool(failures or result.errors)
         save_run_report(
@@ -451,12 +451,20 @@ def _notes(
                 if survivor.get("caught_on_example")
                 else "nothing catches it"
             )
-            explanation = f"no test from the script gets '{survivor['verdict']}': {where}"
+            reasons = [f"no test from the script gets '{survivor['verdict']}': {where}"]
         else:
-            explanation = (
+            reasons = []
+        if survivor["status"] != STATUS_SURVIVED and survivor.get("uncaught_groups"):
+            reasons.append(
                 f"no test of group(s) {', '.join(survivor['uncaught_groups'])} catches it, "
-                f"its spec item or its 'passes groups' comment says it fails them"
+                "its spec item or its 'passes groups' comment says it fails them"
             )
+        if survivor.get("borderline"):
+            reasons.append(
+                f"borderline: its slowest test runs {survivor['max_seconds']}s, only just over "
+                "the TL — it needs a heavier test, not a new idea"
+            )
+        explanation = "; ".join(reasons)
         notes.append({"field": survivor["name"], "kind": "survived", "explanation": explanation})
     notes += [{"field": "run", "kind": "warning", "explanation": w} for w in warnings]
     return notes

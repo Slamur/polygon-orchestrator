@@ -30,7 +30,9 @@ What to do for EACH surviving solution:
    (`tl`, `tl_ok`), the memory (`ml`) or both (`tl_ml`). For a time verdict the request
    gives the longest local time of the solution on the current tests and the problem's limits —
    the test must make it clearly slower than the TL, not borderline (the local time isn't
-   Polygon's).
+   Polygon's). A solution the request marks as borderline already exceeds the TL, but only
+   slightly: the input is of the right kind, make it heavier (maximal sizes, the worst
+   structure for this solution), don't look for another idea.
 2. Look at the current plan: why its tests don't reach this input (a parameter range,
    a structure no generator builds, a size not maximal).
 3. Add a test block that does: on the existing generators with other parameters if they

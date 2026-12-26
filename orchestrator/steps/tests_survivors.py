@@ -160,6 +160,7 @@ def hash_inputs(
     upstream["survivors"] = [
         {"name": s["name"], "verdict": s["verdict"]}
         | ({"uncaught_groups": s["uncaught_groups"]} if s.get("uncaught_groups") else {})
+        | ({"borderline": True} if s.get("borderline") else {})
         for s in inputs["survivors"]
     ]
     return input_sections(_build_context_sections(spec)), upstream

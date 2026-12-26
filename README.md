@@ -420,7 +420,7 @@ examples into `checker_tests.auto.yaml`, the checker on all of them) → `soluti
 `run_wrong` → `solutions_groups` → `run_groups` (only with test groups that have limits of
 their own: for each such group the model says whether it sees a solution specific to it, and
 writes it if so) → `tests_survivors` (tests for the wrong solutions no test catches, or no
-test of a group their spec item says they fail; after it
+test of a group their spec item says they fail, and for `tl` solutions only just over the TL; after it
 the generators, the script and the runs again). Separately, only via the `llm tutorial` command, —
 `tutorial_draft` (the tutorial from a draft).
 
@@ -502,7 +502,8 @@ What's important to know:
   already did it once in the same run): the stage revises its solutions
   with the report. An error of the problem itself (the validator rejects a test, the
   checker fails) isn't given to the model — fix the tests, the checker or the spec.
-  A wrong solution no test from the script catches is only reported.
+  A wrong solution no test from the script catches is only reported; so is a borderline `tl`
+  solution, whose slowest test is within 1.5 TL — `tests_survivors` adds tests for both.
 - **The checker tests failed** (`run_checker_tests` — after `run_ok`). The pipeline stops;
   `llm_reports/run_checker_tests.md` says which test of `checker_tests.yaml` got which
   verdict, whose input the validator rejects, or whose "correct" side the checker doesn't

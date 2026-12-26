@@ -149,8 +149,10 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      (`uncaught_groups`, `.claude/rules/local-checks.md`): survivors with those groups,
      even if another group catches them, whose tests go into those groups
      (`solutions_check.Gate.current_survivors`: only of a passed run whose input is still
-     the same). No survivors — `skipped`. Input: the survivors (name, verdict, the
-     uncaught groups, code), the
+     the same), and the time limit solutions that are caught, but only just (`borderline`,
+     within 1.5 TL, `.claude/rules/local-checks.md`): the request marks them, they need a
+     heavier test, not a new idea. No survivors — `skipped`. Input: the survivors (name,
+     verdict, the uncaught groups, borderline or not, code), the
      input format, `algorithm_hint`, `constraints.yaml`
      without TL/ML. The main solution, the legend, the examples' input, the current plan, the
      survivors' local times and the TL are the

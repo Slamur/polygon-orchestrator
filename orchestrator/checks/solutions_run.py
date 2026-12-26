@@ -117,6 +117,12 @@ status of each solution (`STATUS_*`; `survived` — the declared verdict on no
 generated test), the test that caught it and, with test groups, the points, the result
 of each group, the mismatches with the groups of its spec item and the groups it passes
 against its spec item (`uncaught_groups`).
+
+A `tl`/`tle`/`tl_ml` solution whose every catching test is a TL within `BORDERLINE_FACTOR` of
+the TL is `borderline`: its verdict is reached, but the tests don't really separate it from
+the intended solution — a warning, and `tests_survivors` adds a heavier test. For this a
+borderline test doesn't stop the solution (or skip the rest of a group): a later test may be
+heavier.
 """
 
 from __future__ import annotations
@@ -242,6 +248,8 @@ _MAX_LISTED_UNEXPECTED = 10
 # The fraction of the TL above which a solution without the `tl` verdict gets a warning.
 SLOW_FRACTION = 0.5
 _TL_VERDICTS = frozenset({"tl", "tle", "tl_ml"})
+# A TL within this many TLs is borderline (a process is killed only later, `_hard_timeout`).
+BORDERLINE_FACTOR = 1.5
 # The solution's verdict -> the local verdict on a test that is its own time/memory
 # verdict: in a group its spec item says it passes, that's only a warning.
 _SOFT_GROUP_FAILURES: dict[str, frozenset[str]] = {
@@ -325,6 +333,24 @@ class SolutionOutcome:
     # Groups its spec item says it fails, but it passed: no test of the group catches it
     # (a warning, and `tests_survivors` adds tests for it in these groups).
     uncaught_groups: list[str] = field(default_factory=list)
+    # The problem's TL in seconds — for `borderline`.
+    time_limit: float | None = None
+
+    @property
+    def borderline(self) -> bool:
+        """The solution should be too slow, and is, but only just: it is caught only by TLs
+        within `BORDERLINE_FACTOR` of the TL (the examples don't count)."""
+        catching = [t for t in self.tests if t.generated and t.verdict in (self.required or ())]
+        return bool(catching) and all(self.is_borderline(t) for t in catching)
+
+    def is_borderline(self, test: TestOutcome) -> bool:
+        return (
+            self.verdict in _TL_VERDICTS
+            and self.time_limit is not None
+            and test.verdict == VERDICT_TL
+            and test.seconds is not None
+            and test.seconds <= BORDERLINE_FACTOR * self.time_limit
+        )
 
     @property
     def required_label(self) -> str:
@@ -434,6 +460,7 @@ class SolutionOutcome:
             "spec_item": self.spec_item,
             "group_mismatches": list(self.group_mismatches),
             "uncaught_groups": list(self.uncaught_groups),
+            "borderline": self.borderline,
             "groups": None
             if self.groups is None
             else [
@@ -502,7 +529,7 @@ class SolutionsRunResult:
     @property
     def warnings(self) -> list[str]:
         """A `wa` that fails an example, survivors that aren't an error (caught only on
-        the examples; `tl`/`ml`), the
+        the examples; `tl`/`ml`), borderline time limit solutions, the
         warnings on the groups of a solution's spec item and solutions without the `tl`
         verdict that ran on an example longer than `SLOW_FRACTION` of the TL (but fit
         into it)."""
@@ -513,6 +540,12 @@ class SolutionsRunResult:
                 warnings.append(
                     f"{s.name}: WA on {', '.join(s.wa_examples)} — a wa should pass "
                     "the statement's examples (solutions.md)"
+                )
+            if s.borderline:
+                slowest = max(t.seconds or 0 for t in s.tests if t.generated)
+                warnings.append(
+                    f"{s.name}: borderline — its slowest test runs {slowest:.2f}s, within "
+                    f"{BORDERLINE_FACTOR:g} of TL {s.time_limit:g}s: a heavier test is needed"
                 )
             if s.status != STATUS_SURVIVED:
                 continue
@@ -710,6 +743,7 @@ def run_solutions(
                 solution.verdict,
                 ALLOWED_VERDICTS.get(solution.verdict, frozenset()),
                 required=REQUIRED_VERDICTS.get(solution.verdict) if generated else None,
+                time_limit=time_limit,
             )
             result.solutions.append(outcome)
             if progress is not None:
@@ -985,6 +1019,8 @@ def _run_generated(
             outcome.tests.append(
                 replace(tested, command=test.command, generated=True, group=test.group)
             )
+            if outcome.is_borderline(tested):
+                continue  # a later test may be heavier
             if by_groups:
                 if tested.verdict != VERDICT_OK and test.group not in (None, *each_test):
                     failed_groups.add(test.group)
