@@ -438,7 +438,7 @@ groups from the spec, `statement_draft` marks `scoring.yaml` and the table `.rem
 
 | Command | What it does | Model |
 |---|---|---|
-| `llm status` | A "step → cache hit / stale / not run / uncertain / conflict" table; for `stale` — what exactly changed | no |
+| `llm status` | A "step → cache hit / stale / unknown / not run / uncertain / conflict" table; for `stale` — what exactly changed | no |
 | `llm generate` | A run of all steps; those valid by the cache are skipped | **yes** |
 | `llm generate --step NAME` | Only one step | **yes** |
 | `llm generate --force` | Ignore the cache, revise the current files again | **yes** |
@@ -448,12 +448,17 @@ groups from the spec, `statement_draft` marks `scoring.yaml` and the table `.rem
 | `llm tutorial [--ref SOLUTION ...]` | `statement/<language>/tutorial.tex` from `authoring/draft-tutorial.md`: the model expands your thoughts and adds only what you explicitly ask for ("prove", "spell out"). `--ref` (can be repeated) — files from `solutions/` as context; the list is remembered, new `--ref`s replace it, `--no-ref` clears it. Has `--force` and `--fresh` | **yes** |
 | `llm critic [--lens NAME ...]` | The critic reviews the spec as it is: what to remove, simplify or merge (and what the statement examples may be missing) — into `llm_reports/spec_critic/<lens>.md`, a report per lens (`--lens` rewrites only the reports of the lenses it runs); the spec isn't changed, every finding is for you (values still marked `PROPOSED` / `SUGGESTION` are listed separately). One model call per lens (`statement`, `limits`, `tests`, `solutions`; `--lens` — only the named ones). No cache: every run calls the model | **yes** |
 | `llm apply [--step NAME]` | Apply a saved but unapplied model response (e.g. after a conflict or an error) | no |
-| `llm accept [--step NAME]` | Mark the current files of `stale` steps up to date (if the edit shouldn't change the result, or you've already fixed the files by hand); what exactly changed for each step — in `llm_reports/accept.md` | no |
+| `llm accept [--step NAME]` | Mark the current files of `stale` and `unknown` steps up to date (if the edit shouldn't change the result, or you've already fixed the files by hand); what exactly changed for each step — in `llm_reports/accept.md` | no |
 
 What's important to know:
 
 - **Cache.** A step doesn't call the model if its part of the spec,
   the results of the previous steps, the prompts, the samples and the model didn't change.
+- **After an upgrade of the orchestrator** the cache may be of an older format: `llm status`
+  shows `unknown`, and `llm generate` stops without calling the model. Run `llm accept`
+  once for the problem. If you edited the spec or the files after the last `llm generate`,
+  first rerun the affected steps (`llm generate --force --step NAME`): `llm accept` would
+  mark those edits up to date too.
 - **Revision.** If the step's files already exist, the model gets them (with your
   manual edits) and "what changed in the input" and revises them.
   Previous versions — in `.llm_backup/<time>/`. Files the model

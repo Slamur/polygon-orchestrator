@@ -158,6 +158,25 @@ the next run in revision mode shows the model "before → after".
 The step's current files aren't part of the hash: they are revision context, not input —
 a manual edit of a file doesn't make the step `stale`.
 
+**The hashing scheme version.** `cache.CACHE_HASH_VERSION` is written into every cache
+entry (`hash_version`; an entry without the field is version 0). Input hashes of different
+versions aren't comparable, so any change of the code that alters the input hash of a step
+with an unchanged problem bumps the version — otherwise every problem would look `stale`
+after an upgrade, and the next `llm generate` would pay for the whole pipeline.
+`tests/test_cache_hash_version.py` pins the hashes of a synthetic problem and fails when
+they change without a bump. On an entry of another version (`pipeline._freshness_unknown`):
+
+- `llm generate`/`llm tutorial` stop before the first step without calling the model, for
+  the steps they are about to run (with `--step` — only that one), and again at a step whose
+  entry becomes relevant only during the run (`tests_survivors` is skipped until the local
+  runs find survivors); `--force`/`--fresh` don't look at the cache and don't stop;
+- `llm status` shows `unknown`, not `stale`; `llm accept` writes the current hashes and version;
+- entries that aren't a valid cache with any hashes (`uncertain`, conflicts, no artifact on
+  disk, a failed local run to revise with) don't stop the run: these steps behave as usual.
+  Neither do the local runs — they just run again, without the model;
+- a revision doesn't show "before → after" (the old parts are of another scheme), and a saved
+  response of another version isn't applied unless its hashes match.
+
 `--force`/`--fresh` in the CLI bypass this mechanism completely for an explicit
 forced regeneration (`--force` — by revising the current files,
 `--fresh` — from scratch).
