@@ -87,7 +87,8 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   (what the model sees but what doesn't rerun the step, `.claude/rules/steps.md`, "Input and
   context") — `context changed: <parts>`: for information, `llm generate` runs nothing
   because of it.
-  After the table — a forecast (`orchestrator/cascade.py`): the number of strong/medium calls
+  All of it is collected by `problem_state.collect_llm_state`, without printing: the console and
+  the web UI show the same state. After the table — a forecast (`orchestrator/cascade.py`): the number of strong/medium calls
   of the steps the next `llm generate` runs, and the up-to-date steps that `may become stale`
   if a step that runs rewrites the files they take as input, directly or through other steps
   (`pipeline.STEP_DEPENDENCIES`; the context isn't a dependency). An upper bound of the

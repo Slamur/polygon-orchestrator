@@ -17,8 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from orchestrator.author_constraints import spec_differences
-from orchestrator.cascade import forecast_cascade, forecast_lines
+from orchestrator.cascade import forecast_lines
 from orchestrator.checks.local_tests import (
     MANIFEST_FILENAME,
     TESTS_CACHE_DIRNAME,
@@ -73,7 +72,6 @@ from orchestrator.pipeline import (
     STATUS_BLOCKED,
     STATUS_NOT_ACCEPTED,
     accept_steps,
-    compute_step_statuses,
     run_pipeline,
 )
 from orchestrator.polygon.client import PolygonApiError
@@ -96,13 +94,15 @@ from orchestrator.polygon.steps.base import STATUS_DONE as POLYGON_STATUS_DONE
 from orchestrator.polygon.steps.base import PolygonStepError
 from orchestrator.polygon.sync import VALIDATOR_FILENAME, describe_keys
 from orchestrator.problem_paths import EXAMPLES_DIR, TEST_SCRIPT_FILENAME, ProblemPathError
+from orchestrator.problem_state import (
+    collect_llm_state,
+    review_marks_warning,
+    spec_differences_warning,
+)
 from orchestrator.spec import (
     SpecInitError,
-    SpecValidationError,
-    load_problem_spec,
     prepare_spec_init,
     spec_path,
-    spec_review_marks,
     spec_validation_errors,
     write_spec,
 )
@@ -347,47 +347,6 @@ def _outcome_detail_lines(outcome) -> list[str]:
     return lines
 
 
-# How many lines with `init --draft` marks to show in the warning.
-_REVIEW_MARKS_SHOWN = 10
-
-
-def _review_marks_warning(args: argparse.Namespace) -> list[str]:
-    """A warning about unreviewed `init --draft` marks in the spec
-    (`spec.spec_review_marks`) — as lines; empty if there are no marks. Doesn't
-    stop the command: whether to check each one is up to the author."""
-    path = spec_path(args.problem_id, problems_dir=args.problems_dir)
-    marks = spec_review_marks(path)
-    if not marks:
-        return []
-    lines = [
-        f"warning: {path} still has {len(marks)} PROPOSED / SUGGESTION mark(s) from "
-        "init --draft — the steps take the spec as the author's decisions: review these "
-        "values and remove the marks"
-    ]
-    lines += [f"  line {number}: {line}" for number, line in marks[:_REVIEW_MARKS_SHOWN]]
-    if len(marks) > _REVIEW_MARKS_SHOWN:
-        lines.append(f"  ... and {len(marks) - _REVIEW_MARKS_SHOWN} more")
-    return lines
-
-
-def _spec_differences_warning(args: argparse.Namespace) -> list[str]:
-    """A warning about the TL/ML and group scoring of the spec that a problem linked to Polygon
-    doesn't use (`author_constraints.spec_differences`) — as lines. No readable spec —
-    empty: the command that needs it reports that itself."""
-    try:
-        spec = load_problem_spec(args.problem_id, problems_dir=args.problems_dir)
-    except (SpecValidationError, OSError):
-        return []
-    differences = spec_differences(spec, Path(args.problems_dir) / args.problem_id)
-    if not differences:
-        return []
-    return [
-        "warning: the problem is linked to Polygon — the values of its files are used, not the "
-        "spec's:",
-        *(f"  {line}" for line in differences),
-    ]
-
-
 def cmd_llm_generate(args: argparse.Namespace) -> int:
     return _run_llm_pipeline(
         args,
@@ -493,7 +452,7 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
         logger, args.problems_dir, args.problem_id, LLM_GENERATION_LOG, args.command_line
     ) as file_handler:
         if not mode.get("apply_pending"):
-            for line in _review_marks_warning(args):
+            for line in review_marks_warning(args.problem_id, problems_dir=args.problems_dir):
                 logger.warning(line)
         try:
             result = run_pipeline(
@@ -516,7 +475,7 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
             Path(args.problems_dir) / args.problem_id,
             args.command_line,
         )
-        for line in _spec_differences_warning(args):
+        for line in spec_differences_warning(args.problem_id, problems_dir=args.problems_dir):
             logger.warning(line)
     return 0 if result.ok else 1
 
@@ -540,18 +499,19 @@ def _print_step_statuses(problem_id: str, statuses, spec_error: str | None) -> b
 
 
 def cmd_llm_status(args: argparse.Namespace) -> int:
-    statuses, spec_error = compute_step_statuses(
+    state = collect_llm_state(
         args.problem_id,
         prompts_dir=args.prompts_dir,
         problems_dir=args.problems_dir,
         templates_dir=args.templates_dir,
     )
-    any_error = _print_step_statuses(args.problem_id, statuses, spec_error)
-    for line in failed_attempts_warning(args.problem_id, problems_dir=args.problems_dir):
-        print(line)
-    for line in forecast_lines(forecast_cascade(statuses)):
-        print(line)
-    for line in [*_review_marks_warning(args), *_spec_differences_warning(args)]:
+    any_error = _print_step_statuses(args.problem_id, state.statuses, state.spec_error)
+    for line in [
+        *state.failed_attempts,
+        *forecast_lines(state.forecast),
+        *state.review_marks,
+        *state.spec_differences,
+    ]:
         print(line)
     return 1 if any_error else 0
 
@@ -996,7 +956,7 @@ def cmd_polygon_pull(args: argparse.Namespace) -> int:
             logger.error("[pull] %s", exc)
             print(f"{_shorten_error(str(exc))} (details: {log_path})", file=sys.stderr)
             return 1
-        for line in _spec_differences_warning(args):
+        for line in spec_differences_warning(args.problem_id, problems_dir=args.problems_dir):
             logger.warning(line)
 
     def items(*statuses: str) -> list:

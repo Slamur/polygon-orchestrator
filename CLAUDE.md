@@ -182,7 +182,8 @@ the user can see it) in the same PR.
 │   ├── steps/                       # generative steps (+ the mechanical constraints_from_spec, limits_from_constraints,
 │   │                                # tests_plan_from_design,
 │   │                                # scoring_table), base.py — shared
-│   ├── pipeline.py, cache.py, cascade.py (the forecast of `llm status`), llm_report.py
+│   ├── pipeline.py, cache.py, cascade.py (the forecast of `llm status`), llm_report.py,
+│   │   problem_state.py (everything `llm status` shows, as data)
 │   ├── model_router.py              # model classes and effort, vendor-independent
 │   ├── llm_client.py, model_contracts.py  # the LLMClient Protocol and ModelResponse
 │   ├── llm_clients/                 # ClaudeCodeClient (default), AnthropicClient; __init__ imports nothing
