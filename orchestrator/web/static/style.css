@@ -29,6 +29,23 @@ code { font: 13px/1.5 ui-monospace, monospace; }
 .badge.ok { color: var(--ok); }
 .badge.run { color: var(--run); }
 .badge.bad { color: var(--bad); }
+pre { margin: 8px 0 0; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note, .warning { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.note.bad { border-color: var(--bad); }
+.warning { border-color: var(--run); }
+.note p, .note ul, .warning p { margin: 4px 0 0; }
+.note li { overflow-wrap: anywhere; }
+details { margin: 12px 0; }
+summary { cursor: pointer; overflow-wrap: anywhere; }
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-size: 13px; color: var(--muted); }
+td.why { width: 45%; min-width: 240px; font-size: 14px; overflow-wrap: anywhere; }
+tr.none { color: var(--muted); }
+tr:target { background: var(--panel); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
+dd { margin: 0; }
 @media (max-width: 760px) {
   main { padding: 8px 12px 32px; }
   .problems li, .summaries { grid-template-columns: 1fr; gap: 4px; }

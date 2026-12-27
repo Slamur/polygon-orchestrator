@@ -6,7 +6,7 @@
 <h2>{{ group.title }}</h2>
 <ul class="problems">
 {% for address, name in group.problems %}
-<li><span class="name">{{ name }}</span>
+<li><a class="name" href="/problem/{{ address }}">{{ name }}</a>
 <div class="summaries" data-load="/summary/{{ address }}">loading…</div></li>
 {% endfor %}
 </ul>
