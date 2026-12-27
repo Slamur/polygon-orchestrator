@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Problems</h1>
+{% for group in groups %}
+<section>
+<h2>{{ group.title }}</h2>
+<ul class="problems">
+{% for address, name in group.problems %}
+<li><span class="name">{{ name }}</span>
+<div class="summaries" data-load="/summary/{{ address }}">loading…</div></li>
+{% endfor %}
+</ul>
+</section>
+{% else %}
+<p>No problems found: there is nothing in <code>problems/</code> and <code>examples/</code>.
+Create one with <code>orchestrator problems/&lt;path&gt; init</code>.</p>
+{% endfor %}
+{% endblock %}
