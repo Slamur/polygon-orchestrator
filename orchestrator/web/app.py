@@ -13,8 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from orchestrator.problem_paths import ProblemPathError, is_problem_dir, parse_problem_address
-from orchestrator.problem_state import collect_llm_state
+from orchestrator.pipeline import STATUS_UNKNOWN
+from orchestrator.problem_paths import (
+    ProblemPathError,
+    is_problem_dir,
+    parse_problem_address,
+    problem_address,
+)
+from orchestrator.problem_state import LlmState, collect_llm_state
 from orchestrator.web import views
 
 _WEB_DIR = Path(__file__).resolve().parent
@@ -55,6 +61,11 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
             raise HTTPException(404, f"no problem {address}")
         return problems_dir, path
 
+    def llm_state(problems_dir: Path, path: str) -> LlmState:
+        return collect_llm_state(
+            path, prompts_dir=prompts_dir, problems_dir=problems_dir, templates_dir=templates_dir
+        )
+
     # The handlers are `def`, not `async def`: they read files and compute hashes, FastAPI
     # runs them in threads.
     @app.get("/", response_class=HTMLResponse)
@@ -72,18 +83,34 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
                 views.TONE_NONE, "old layout", "any console command on the problem moves its files"
             )
         else:
-            llm = views.llm_summary(
-                collect_llm_state(
-                    path,
-                    prompts_dir=prompts_dir,
-                    problems_dir=problems_dir,
-                    templates_dir=templates_dir,
-                )
-            )
+            llm = views.llm_summary(llm_state(problems_dir, path))
         return pages.TemplateResponse(
             request,
             "_summary.html",
             {"llm": llm, "polygon": views.polygon_summary(path, problems_dir)},
         )
+
+    @app.get("/problem/{address:path}", response_class=HTMLResponse)
+    def problem_page(request: Request, address: str):
+        problems_dir, path = find_problem(address)
+        context = {
+            "address": problem_address(problems_dir, path),
+            "polygon": views.polygon_rows(path, problems_dir),
+            "old_layout": views.has_old_layout(problems_dir / path),
+        }
+        if not context["old_layout"]:
+            state = llm_state(problems_dir, path)
+            context |= {
+                "state": state,
+                "summary": views.llm_summary(state),
+                "attention": [
+                    s for s in views.needs_attention(state.statuses) if s.state != STATUS_UNKNOWN
+                ],
+                "old_cache": views.old_cache_steps(state.statuses),
+                "forecast": views.forecast_view(state),
+                "steps": views.step_rows(state),
+                "legend": views.STATE_LEGEND,
+            }
+        return pages.TemplateResponse(request, "problem.html", context)
 
     return app

@@ -696,8 +696,9 @@ orchestrator-ui           # from the repository root, then open http://127.0.0.1
 
 The first page lists all problems of `problems/` and `examples/`: whether the generative steps
 are up to date, what the next `llm generate` runs and what needs you, and what isn't pushed to
-Polygon (by the local data: edits made on Polygon itself aren't visible). Reload the page to
-see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
+Polygon (by the local data: edits made on Polygon itself aren't visible). A problem's page has
+what needs you, a forecast of the next `llm generate` and every step with its state, the reason
+and what the next run does with it. Reload a page to see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
 the port, `--base-dir` — the directory containing `problems/` and `examples/`.
 
 ### Environment variables (`.env`)

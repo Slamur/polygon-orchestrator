@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}{{ address }}{% endblock %}
+{% block crumbs %} / {{ address }}{% endblock %}
+
+{% macro warning(lines) %}
+{% if lines %}
+<details class="warning"><summary>{{ lines[0] | replace("warning: ", "", 1) }}</summary>
+<pre>{{ lines[1:] | join("\n") }}</pre></details>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<h1>{{ address }}</h1>
+{% if old_layout %}
+<p class="note bad">The problem's files are in the old layout, so its steps can't be read. Any console
+command on the problem moves them, e.g. <code>orchestrator {{ address }} llm status</code>.</p>
+{% elif state.spec_error is not none %}
+<section class="note bad"><strong>The spec doesn't pass validation</strong>
+<pre>{{ state.spec_error }}</pre></section>
+{% else %}
+<p><span class="badge {{ summary.tone }}">{{ summary.text }}</span> {{ summary.detail }}</p>
+
+{% if attention %}
+<section class="note bad"><strong>Needs you</strong>
+<ul>
+{% for step in attention %}
+<li><a href="#{{ step.step_name }}">{{ step.step_name }}</a> ({{ step.state }}): {{ step.detail }}</li>
+{% endfor %}
+</ul></section>
+{% endif %}
+
+{% if old_cache %}
+<section class="warning"><strong>Cached by an older version of the orchestrator</strong>
+<p>Whether these steps are up to date can't be told: {{ old_cache | join(", ") }}.
+<code>orchestrator {{ address }} llm accept</code> keeps their results without calling the model.
+If you edited the spec or the files after the last <code>llm generate</code>, first rerun the
+steps the edits affect: <code>llm generate --force --step NAME</code>.</p></section>
+{% endif %}
+
+<section class="note"><strong>The next <code>llm generate</code></strong>
+{% if forecast %}
+{% if forecast.waits_for_accept %}<p>Doesn't start until <code>llm accept</code>. After it:</p>{% endif %}
+<p>Model calls: {{ forecast.calls }}{% if forecast.more_calls %}; up to {{ forecast.more_calls }} more
+if the steps rewrite their files{% endif %}. Steps: {{ forecast.steps | join(", ") or "none" }}.</p>
+<p class="detail">An estimate: the calls that depend on the results of the local runs (revisions,
+tests for the wrong solutions no test catches) aren't counted.</p>
+{% else %}
+<p>Has nothing to run.</p>
+{% endif %}
+</section>
+
+{{ warning(state.review_marks) }}
+{{ warning(state.spec_differences) }}
+{{ warning(state.failed_attempts) }}
+
+<h2>Steps</h2>
+<div class="table"><table>
+<thead><tr><th>Step</th><th>State</th><th>Next run</th><th>Why</th></tr></thead>
+<tbody>
+{% for step in steps %}
+<tr id="{{ step.name }}" class="{{ step.tone }}">
+<td><span class="name">{{ step.name }}</span><span class="detail">{{ step.title }} · {{ step.kind }}</span></td>
+<td><span class="badge {{ step.tone }}">{{ step.state }}</span></td>
+<td>{{ step.next_run }}</td>
+<td class="why">{{ step.detail }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table></div>
+<details><summary>What the states mean</summary>
+<dl>
+{% for name, (tone, meaning) in legend.items() %}
+<dt><span class="badge {{ tone }}">{{ name }}</span></dt><dd>{{ meaning }}</dd>
+{% endfor %}
+</dl></details>
+{% endif %}
+
+<h2>Polygon</h2>
+{% if polygon %}
+<p class="detail">By the local data since the last sync: edits made on Polygon itself aren't visible here.</p>
+<div class="table"><table>
+<thead><tr><th>Step</th><th>State</th><th>Details</th></tr></thead>
+<tbody>
+{% for step in polygon %}
+<tr class="{{ step.tone }}"><td class="name">{{ step.name }}</td>
+<td><span class="badge {{ step.tone }}">{{ step.state }}</span></td>
+<td class="why">{{ step.detail }}</td></tr>
+{% endfor %}
+</tbody>
+</table></div>
+{% else %}
+<p>Not linked: the problem was neither pushed to Polygon nor pulled from it.</p>
+{% endif %}
+{% endblock %}

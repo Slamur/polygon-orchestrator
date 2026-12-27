@@ -32,3 +32,8 @@ its steps are in, why, and what the next run will do.
   `needs attention` — `failed`, `conflict`, `uncertain`, `unknown`, and `blocked` when no step
   before it runs; otherwise what the next `llm generate` runs. `tutorial_draft` isn't a part of
   the next run.
+- The problem page: what needs the author; the older cache — once, not per step; the forecast
+  (an estimate, the page says so); the warnings of `llm status`; every step with its state
+  (named as in the console, `views.STATE_LEGEND` explains them), the reason and what the next
+  `llm generate` does with it; the polygon steps. A new step needs a title in
+  `views.STEP_TITLES`.

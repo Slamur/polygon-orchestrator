@@ -1,5 +1,6 @@
 """The web UI (`orchestrator/web/`): view only, for this machine only."""
 
+import json
 import re
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from test_problem_state import _files
 from orchestrator.pipeline import StepStatus
 from orchestrator.polygon.state import PolygonState, save_polygon_state
 from orchestrator.problem_state import LlmState
+from orchestrator.step_order import LLM_STEPS
 from orchestrator.web import main, views
 from orchestrator.web.app import create_app
 
@@ -90,6 +92,7 @@ def test_viewing_changes_no_file(client, problems_dir):  # noqa: F811
 
     client.get("/")
     client.get("/summary/problems/p1")
+    client.get("/problem/problems/p1")
 
     assert _files(problems_dir) == before
 
@@ -113,6 +116,107 @@ def test_pages_load_nothing_from_elsewhere(client):
     assert "//" not in re.sub(r"<!doctype html>", "", page.text)
     assert client.get("/static/load.js").status_code == 200
     assert client.get("/static/style.css").status_code == 200
+
+
+def test_problem_page_explains_why_a_step_runs(client, problems_dir):  # noqa: F811
+    _edit_spec(problems_dir, "N = 1 (the minimal case)", "N = 2")
+
+    page = client.get("/problem/problems/p1").text
+
+    assert "Model calls: 1 medium; up to 2 medium more" in page
+    row = page[page.index('<tr id="tests_plan"') :].split("</tr>")[0]
+    assert "stale" in row and "runs" in row and "generation.specific_test_ideas" in row
+    row = page[page.index('<tr id="generators_draft"') :].split("</tr>")[0]
+    assert "may run, if tests_plan changes its input" in row
+
+
+def test_problem_page_of_an_up_to_date_problem(client):
+    page = client.get("/problem/problems/p1").text
+
+    assert "Has nothing to run" in page
+    assert "Needs you" not in page
+    assert "Not linked" in page
+
+
+def test_problem_page_shows_the_spec_error_as_text(client, problems_dir):  # noqa: F811
+    path = problems_dir / "p1" / "authoring" / "spec.yaml"
+    path.write_text("problem_id: '<b>x</b>'\n", encoding="utf-8")
+
+    page = client.get("/problem/problems/p1").text
+
+    assert "doesn't pass validation" in page.replace("&#39;", "'")
+    assert "<b>" not in page
+
+
+def test_problem_page_shows_the_polygon_steps(client, problems_dir):  # noqa: F811
+    state = PolygonState(problem_id="p1", polygon_id=1, created_at="2026-01-01T00:00:00Z")
+    save_polygon_state("p1", state, problems_dir=problems_dir)
+
+    assert "upload_statement" in client.get("/problem/problems/p1").text
+
+
+def test_problem_page_of_the_old_layout_says_what_to_do(client, problems_dir):  # noqa: F811
+    authoring = problems_dir / "p1" / "authoring"
+    (authoring / "spec.yaml").rename(problems_dir / "p1" / "spec.yaml")
+
+    assert "orchestrator problems/p1 llm status" in client.get("/problem/problems/p1").text
+
+
+def _rows(*statuses):
+    state = LlmState(statuses=[StepStatus(*status) for status in statuses])
+    return {row.name: row for row in views.step_rows(state)}
+
+
+@pytest.mark.parametrize(
+    "state, tone, next_run",
+    [
+        ("cache hit", views.TONE_OK, "kept"),
+        ("stale", views.TONE_RUN, "runs"),
+        ("not run", views.TONE_RUN, "runs"),
+        ("uncertain", views.TONE_BAD, "runs"),
+        ("blocked", views.TONE_RUN, "runs"),
+        ("conflict", views.TONE_BAD, "stops here"),
+        ("failed", views.TONE_BAD, "stops here, unless its input changes"),
+        ("unknown", views.TONE_RUN, "doesn't start"),
+        ("skipped (optional)", views.TONE_NONE, ""),
+    ],
+)
+def test_row_of_each_state(state, tone, next_run):
+    row = _rows(("run_main", state))["run_main"]
+
+    assert (row.tone, row.next_run) == (tone, next_run)
+    assert state in views.STATE_LEGEND
+
+
+def test_kept_files_of_a_step_that_never_ran_are_not_a_task():
+    row = _rows(("solutions_main", "not run", "its files already exist"))["solutions_main"]
+
+    assert (row.tone, row.next_run) == (views.TONE_NONE, "kept")
+
+
+def test_next_run_waits_for_accept_with_an_older_cache():
+    def forecast(*statuses):
+        return views.forecast_view(LlmState(statuses=[StepStatus(*s) for s in statuses]))
+
+    assert forecast(("statement_draft", "unknown")).waits_for_accept
+    # `llm generate` doesn't look at the steps run only by their own command.
+    assert forecast(("statement_draft", "cache hit"), ("tutorial_draft", "unknown")) is None
+
+
+def test_problem_page_says_once_what_to_do_with_an_older_cache(client, problems_dir):  # noqa: F811
+    for entry in (problems_dir / "p1" / ".cache").glob("*.json"):
+        data = json.loads(entry.read_text(encoding="utf-8"))
+        if "hash_version" in data:
+            entry.write_text(json.dumps(data | {"hash_version": 0, "input_hash": "x"}), "utf-8")
+
+    page = client.get("/problem/problems/p1").text
+
+    assert page.count("orchestrator problems/p1 llm accept") == 1
+    assert "Needs you" not in page
+
+
+def test_every_step_has_a_title():
+    assert list(views.STEP_TITLES) == LLM_STEPS
 
 
 def _summary(*statuses):
