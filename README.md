@@ -699,7 +699,8 @@ are up to date, what the next `llm generate` runs and what needs you, and what i
 Polygon (by the local data: edits made on Polygon itself aren't visible). A problem's page has
 what needs you, a forecast of the next `llm generate` and every step with its state, the reason
 and what the next run does with it, with a link to the report of its last run: the model's
-notes and the diffs of the files it changed. Reload a page to see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
+notes and the diffs of the files it changed. The step's name opens its page: what changed in
+its input since the last run, before and after, and which steps depend on it. Reload a page to see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
 the port, `--base-dir` — the directory containing `problems/` and `examples/`.
 
 ### Environment variables (`.env`)

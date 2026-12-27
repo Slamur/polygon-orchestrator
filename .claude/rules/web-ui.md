@@ -41,3 +41,7 @@ its steps are in, why, and what the next run will do.
   `llm_report.py` writes; anything else in them stays text, and a report never becomes HTML.
   Only a report listed from the problem's directory can be opened. If `llm_report.py` starts
   to write something new (a table, another kind of block), teach `parse_report` too.
+- The step page: what changed in the step's input and context since its last run, as a diff
+  (`StepStatus.changes` — `steps.base.input_changes`, the same comparison revision mode shows
+  the model), and the steps that depend on it (`cascade.affected_steps`). An entry without the
+  values (or of an older hashing scheme) — "unknown", not "nothing changed".

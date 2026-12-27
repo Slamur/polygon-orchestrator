@@ -582,6 +582,34 @@ def _display_value(value: Any) -> str | None:
     ).rstrip("\n")
 
 
+@dataclass(frozen=True)
+class InputChange:
+    """A changed part of the step's input or context as text: `None` for "before" — the part
+    didn't exist, for "after" — it no longer exists (a field with a null value — `null`)."""
+
+    name: str
+    old: str | None
+    new: str | None
+
+
+def input_changes(
+    previous: dict[str, Any] | None, current: dict[str, Any]
+) -> list[InputChange] | None:
+    """What changed between two sets of input values (`cache.compute_input_values`): for the
+    model in revision mode and for the author. `None` — the previous values are unknown."""
+    changes = changed_input_values(previous, current)
+    if previous is None or changes is None:
+        return None
+    return [
+        InputChange(
+            name,
+            _display_value(old) if name in previous else None,
+            _display_value(new) if name in current else None,
+        )
+        for name, old, new in changes
+    ]
+
+
 def render_revision_prompt(
     revision: StepRevision,
     input_values: dict[str, Any],
@@ -589,26 +617,13 @@ def render_revision_prompt(
     prompts_dir: Path = PROMPTS_DIR,
 ) -> str:
     """The revision-mode block (`prompts/revise.md.j2`): the step's current files and
-    what changed in the step's input since the last run (`None` for "before" —
-    the part didn't exist, for "after" — it no longer exists; a field with a null value —
-    `null`)."""
-    previous = revision.previous_input_values
-    changes = changed_input_values(previous, input_values)
+    what changed in the step's input since the last run (`input_changes`)."""
     context = {
         "current_files": [
             {"name": name, "content": path.read_text(encoding="utf-8").rstrip("\n")}
             for name, path in revision.current_paths.items()
         ],
-        "changes": None
-        if changes is None
-        else [
-            {
-                "name": name,
-                "old": _display_value(old) if name in previous else None,
-                "new": _display_value(new) if name in input_values else None,
-            }
-            for name, old, new in changes
-        ],
+        "changes": input_changes(revision.previous_input_values, input_values),
         "other_changes": revision.other_changes,
     }
     return _jinja_env(prompts_dir).get_template(REVISE_PROMPT).render(**context)

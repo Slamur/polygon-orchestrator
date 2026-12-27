@@ -90,8 +90,10 @@ from orchestrator.steps.base import (
     PROBLEMS_DIR,
     PROMPTS_DIR,
     TEMPLATES_DIR,
+    InputChange,
     StepRevision,
     StepUncertainError,
+    input_changes,
 )
 from orchestrator.steps.borderline_attempts import RETRY_FAILED
 from orchestrator.steps.checker_tests_check import CHECKER_TESTS_GATE
@@ -494,6 +496,14 @@ def _hash_version_outcome(
     return StepOutcome(outcome_name, OUTCOME_ERROR, "\n      ".join(lines))
 
 
+def _previous_values(entry: CacheEntry | None) -> dict[str, Any] | None:
+    """The input and the context of the step's last run; `None` — unknown."""
+    # The parts of another hashing scheme would show changes that didn't happen.
+    if entry is None or entry.input_values is None or is_other_hash_version(entry):
+        return None
+    return {**entry.input_values, **(entry.context_values or {})}
+
+
 def _revision_for_step(
     module: ModuleType,
     problem_id: str,
@@ -517,14 +527,7 @@ def _revision_for_step(
             other_changes.extend(changed or ["prompt templates or attached documents"])
     return StepRevision(
         current_paths=current,
-        # The parts of another hashing scheme would show changes that didn't happen.
-        previous_input_values=(
-            {**cache_entry.input_values, **(cache_entry.context_values or {})}
-            if cache_entry is not None
-            and cache_entry.input_values is not None
-            and not is_other_hash_version(cache_entry)
-            else None
-        ),
+        previous_input_values=_previous_values(cache_entry),
         other_changes=other_changes,
     )
 
@@ -1130,6 +1133,11 @@ class StepStatus:
     brief: str = ""
     # Of a `stale` step — the changed parts of its input, if the cache entry has them.
     changed_parts: list[str] = field(default_factory=list)
+    # What changed in the step's input and context since its last run, before and after;
+    # `None` — unknown (the step never ran, or its cache entry has no values).
+    changes: list[InputChange] | None = None
+    # Which of the parts are the context: a change of them doesn't rerun the step.
+    context_parts: frozenset[str] = frozenset()
 
 
 def compute_step_statuses(
@@ -1311,6 +1319,13 @@ def _status_of_step(
         )
     else:
         status = _cache_status_of_step(step_name, cache_entry, hashes, artifact_present)
+    status.changes = input_changes(
+        _previous_values(cache_entry), {**hashes.input_values, **hashes.context_values}
+    )
+    previous_context = cache_entry.context_values if cache_entry is not None else None
+    status.context_parts = frozenset({*hashes.context_values, *(previous_context or {})}) - {
+        *hashes.input_values
+    }
     if load_pending_response(problem_id, step_name, problems_dir=problems_dir) is not None:
         hint = (
             "a saved model response is not applied — "

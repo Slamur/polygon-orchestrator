@@ -113,6 +113,13 @@ def test_unknown_address_is_not_found(client, address):
     assert client.get(f"/summary/{address}").status_code == 404
 
 
+def test_error_page_is_a_page(client):
+    page = client.get("/problem/problems/nope")
+
+    assert (page.status_code, "no problem problems/nope" in page.text) == (404, True)
+    assert 'href="/"' in page.text
+
+
 def test_foreign_host_is_refused(client):
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
     assert client.get("/", headers={"Host": "localhost:8765"}).status_code == 200
