@@ -529,3 +529,60 @@ def test_generate_revises_a_failed_local_run_once_by_default(
     called = [c.args[0] for c in mock_call.call_args_list]
     assert called.count("generators_draft") == (2 if revised else 1)
     assert ("revision 1 of 1" in capsys.readouterr().out) == revised
+
+
+def test_reports_of_finished_steps_survive_an_interruption(problems_dir, tmp_path, capsys):
+    _write_spec(problems_dir, "p1")
+
+    def interrupted(step, *args, **kwargs):
+        if step == "tests_plan":
+            raise KeyboardInterrupt
+        return _RESPONSES[step]
+
+    argv = _base_args(problems_dir) + ["problems/p1", "llm", "generate"]
+    with patch("orchestrator.model_router.call_model", side_effect=interrupted):
+        with pytest.raises(KeyboardInterrupt):
+            cli.main(argv)
+
+    reports = problems_dir / "p1" / "llm_reports"
+    assert (reports / "statement_draft.md").is_file()
+    assert (reports / "constraints_pick.md").is_file()
+    assert not (reports / "tests_plan.md").exists()
+
+
+def test_author_comment_goes_to_every_revision_of_the_run(
+    problems_dir, tmp_path, monkeypatch, capsys
+):
+    from orchestrator.checks.solutions_run import SolutionOutcome, SolutionsRunResult
+    from orchestrator.checks.solutions_run import TestOutcome as Outcome
+    from orchestrator.llm_report import read_author_comment
+    from orchestrator.steps import solutions_check
+
+    _write_spec(problems_dir, "p1")
+    main = "ma_cpp_sum_draft.cpp"
+    outcome = Outcome("test 2", "TL", 3.0, generated=True)
+    failing = SolutionsRunResult(
+        full=True, solutions=[SolutionOutcome(main, "ok", frozenset({"OK"}), tests=[outcome])]
+    )
+    monkeypatch.setattr(solutions_check, "run_solutions", lambda *a, **kw: failing)
+    argv = _base_args(problems_dir) + ["problems/p1", "llm", "generate", "--revise-attempts"]
+    with patch("orchestrator.model_router.call_model", side_effect=_fake_call_model):
+        cli.main([*argv, "0"])
+    report = problems_dir / "p1" / "llm_reports" / "run_main.md"
+    assert "llm generate" in report.read_text(encoding="utf-8").split("**Details:**")[1]
+    report.write_text(report.read_text(encoding="utf-8") + "use a heap\n", encoding="utf-8")
+
+    requests = []
+
+    def revised(step, system_prompt, user_prompt, *args, **kwargs):
+        assert step == "solutions_main"
+        requests.append(user_prompt)
+        code = f"int main() {{ return {len(requests)}; }}"
+        return ModelResponse(status="confirmed", artifacts={main: code}, notes=[])
+
+    with patch("orchestrator.model_router.call_model", side_effect=revised):
+        assert cli.main([*argv, "1"]) == 1
+
+    assert ["use a heap" in request for request in requests] == [True, True]
+    # The last failure is a new one: its report waits for a new comment.
+    assert read_author_comment(problems_dir / "p1", "run_main") is None

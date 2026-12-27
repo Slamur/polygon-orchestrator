@@ -48,7 +48,11 @@ Addressing problems and groups — in `.claude/rules/cli.md`; the steps that
   the model or applied a saved response), the path to its report
   `llm_reports/<step>.md` with a counter of notes by kind. The report
   (`orchestrator/llm_report.py`) is the step's current state, not a history:
-  it is rewritten only by a step that worked; it contains the model's notes by kind
+  it is rewritten only by a step that worked, right after the step (`run_pipeline`'s
+  `on_outcome`), not at the end of the run — the cache entry is saved by then, and after an
+  interruption the next run would skip the step, losing the notes. A failed local run is
+  reported once it is known whether its steps revise in the same run: if they do, the new
+  report keeps the author's comment from the previous one, which still goes to them. It contains the model's notes by kind
   (`uncertain`, `proposed`, `suggestion`, `changed`), what wasn't applied, compile-check
   errors, lines with non-ASCII characters in written source files, new/changed/renamed/marked `.removed`
   files, the `.llm_backup/` directory and diffs of files that existed and

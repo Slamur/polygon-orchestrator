@@ -29,7 +29,7 @@ from orchestrator.steps.base import CONFLICTS_REPORT
 # `pipeline.OUTCOME_FAILED` (the pipeline isn't imported here).
 GATE_FAILED_OUTCOME = "failed"
 # The line of a failed local run's report after which the author writes a comment for
-# the model (`steps.gates.read_author_comment`).
+# the model (`read_author_comment`).
 COMMENT_MARKER = (
     "<!-- Write below what the model should know when it revises the solutions; "
     "the next 'llm generate' passes it together with this report. -->"
@@ -108,7 +108,21 @@ def write_step_report(
     lines += _diffs_section(problem_dir, outcome)
     if outcome.step_name in GATE_STEPS and outcome.status == GATE_FAILED_OUTCOME:
         lines += ["## Your comment for the model", "", COMMENT_MARKER, ""]
+        if outcome.revising:
+            comment = read_author_comment(problem_dir, outcome.step_name)
+            lines += [comment, ""] if comment else []
     return _write(report_path(problem_dir, outcome.step_name), lines)
+
+
+def read_author_comment(problem_dir: Path, step_name: str) -> str | None:
+    """What the author wrote in the report after `COMMENT_MARKER`; `None` — nothing."""
+    path = report_path(problem_dir, step_name)
+    if not path.is_file():
+        return None
+    _, marker, comment = path.read_text(encoding="utf-8").partition(COMMENT_MARKER)
+    if not marker:
+        return None
+    return comment.strip() or None
 
 
 def write_spec_from_draft_report(
