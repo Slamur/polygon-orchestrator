@@ -188,7 +188,9 @@ guess. Addressing problems and groups — in `.claude/rules/cli.md`.
   and the rest of the file stay); on both sides — `conflict`, `--overwrite` takes
   Polygon's; what `constraints.yaml` can't hold (an `EACH_TEST` group whose tests have
   different points, groups not enabled) — `differs`, the next push sets them by
-  `constraints.yaml`. It refuses
+  `constraints.yaml`. A local spec whose TL/ML or group scoring differ from the pulled ones is
+  a warning: a linked problem uses its files' values, not the spec's
+  (`step-roles/2-constraints_pick.md`). It refuses
   to work if there are uncommitted edits on Polygon. The problem directory
   is created if it doesn't exist; a local spec isn't needed (`spec.yaml` itself
   is compared and downloaded as an ordinary file). It changes nothing on Polygon

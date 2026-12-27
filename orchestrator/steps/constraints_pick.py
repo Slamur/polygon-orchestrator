@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-from orchestrator.author_constraints import apply_author_values, author_values
+from orchestrator.author_constraints import apply_author_values, effective_values
 from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
 from orchestrator.cache import compute_input_values
 from orchestrator.limits import MEMORY_KEY, TIME_KEY
@@ -108,14 +108,17 @@ def _check_groups_are_set(problem_id: str, spec: ProblemSpec) -> None:
         )
 
 
-def check_test_groups_artifact(text: str, spec: ProblemSpec) -> None:
+def check_test_groups_artifact(
+    text: str, spec: ProblemSpec, author_points: dict[str, int] | None = None
+) -> None:
     """The structural check of the test groups in the model's `constraints.yaml`, before it
     is written (`validate_artifacts`: a failure — a conflict, nothing is applied). The
     groups must read as `orchestrator/test_groups.py` reads them (names, dependencies of
     listed groups), their `variables` — the spec's variables within their
     numeric bounds, every dependency — an earlier group, points — given for
     every group or none, summing to 100 (or to the total of the author's points, when the
-    spec's `test_groups_hint` gives points to every group), `validator.groups` — only of
+    spec's `test_groups_hint` gives points to every group; `author_points` — the points by
+    group that aren't the model's, if they aren't just the spec's), `validator.groups` — only of
     listed groups, each once, and none without `test_groups`. `ValueError` with every
     problem found."""
     try:
@@ -142,7 +145,7 @@ def check_test_groups_artifact(text: str, spec: ProblemSpec) -> None:
             check_group_variables(groups, spec.constraints.variables, TEST_GROUPS_KEY)
         except ValueError as exc:
             errors.append(str(exc))
-        errors += _points_errors(groups, spec)
+        errors += _points_errors(groups, spec, author_points or {})
         errors += _validator_groups_errors(validator_groups, names)
     if errors:
         raise ValueError(
@@ -151,7 +154,7 @@ def check_test_groups_artifact(text: str, spec: ProblemSpec) -> None:
         )
 
 
-def _points_errors(groups: list, spec: ProblemSpec) -> list[str]:
+def _points_errors(groups: list, spec: ProblemSpec, author_points: dict[str, int]) -> list[str]:
     without = [group.name for group in groups if group.points is None]
     if len(without) == len(groups):
         return []
@@ -164,7 +167,9 @@ def _points_errors(groups: list, spec: ProblemSpec) -> list[str]:
         if hint and all(group.points is not None for group in hint)
         else None
     )
-    if total in (FULL_POINTS, author_total):
+    if total in (FULL_POINTS, author_total) or all(
+        author_points.get(group.name) == group.points for group in groups
+    ):
         return []
     return [f"the points of the groups sum to {total}, not {FULL_POINTS}"]
 
@@ -190,11 +195,12 @@ def _validator_groups_errors(validator_groups: Any, names: list[str]) -> list[st
 
 def set_author_values(
     spec: ProblemSpec,
+    values: dict[str, Any],
 ) -> Callable[[dict[str, str]], tuple[dict[str, str], list[dict[str, Any]]]]:
     """`postprocess_artifacts` of the step: `set_spec_problem_id` and the author's TL/ML and
-    group scoring over the model's response (`author_constraints.apply_author_values`)."""
+    group scoring over the model's response: `values` —
+    `author_constraints.effective_values`."""
     set_problem_id_in = set_spec_problem_id(spec.problem_id)
-    values = author_values(spec)
 
     def postprocess(artifacts: dict[str, str]) -> tuple[dict[str, str], list[dict[str, Any]]]:
         artifacts, notes = set_problem_id_in(artifacts)
@@ -206,7 +212,8 @@ def set_author_values(
             "kind": "restored",
             "explanation": (
                 "TL/ML or the groups' points, dependencies and policies differed from the "
-                "spec's — replaced by the orchestrator with the spec's"
+                "author's — replaced by the orchestrator with those of the spec or, once the "
+                "problem is linked to Polygon, of its current files"
             ),
         }
         return {**artifacts, CONSTRAINTS_ARTIFACT: fixed}, [*notes, note]
@@ -381,6 +388,13 @@ def run_step(
     input_values = compute_input_values(*hash_inputs(problem_id, spec, upstream_artifacts))
     context_values = compute_input_values(*context_inputs(problem_id, spec, upstream_artifacts))
 
+    values = effective_values(spec, Path(problems_dir) / problem_id)
+    author_points = {
+        name: fields["points"]
+        for name, fields in values.get("groups", {}).items()
+        if "points" in fields
+    }
+
     def resolve_artifact_path(filename: str) -> Path:
         if filename == CONSTRAINTS_ARTIFACT:
             return primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
@@ -389,8 +403,8 @@ def run_step(
     def validate_artifacts(artifacts: dict[str, str]) -> None:
         if CONSTRAINTS_ARTIFACT in artifacts:
             # As it will be written: the author's values are over the model's.
-            text = apply_author_values(artifacts[CONSTRAINTS_ARTIFACT], author_values(spec))
-            check_test_groups_artifact(text, spec)
+            text = apply_author_values(artifacts[CONSTRAINTS_ARTIFACT], values)
+            check_test_groups_artifact(text, spec, author_points)
 
     return run_generative_step(
         step_name=STEP_NAME,
@@ -407,5 +421,5 @@ def run_step(
         templates_dir=templates_dir,
         validate_artifacts=validate_artifacts,
         extra_context_documents=extra_context_documents(spec, templates_dir=templates_dir),
-        postprocess_artifacts=set_author_values(spec),
+        postprocess_artifacts=set_author_values(spec, values),
     )

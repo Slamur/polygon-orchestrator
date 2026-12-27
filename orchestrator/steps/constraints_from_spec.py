@@ -9,6 +9,9 @@ file — in `.llm_backup/`. A value removed from the spec (TL back to `null`) st
 as it was: only the model can choose another one (`llm generate --force --step
 constraints_pick`).
 
+Once the problem is linked to Polygon, only the values the file doesn't have are copied: the
+others stay, whatever the spec says (`author_constraints.effective_values`).
+
 The interface is the same as the generative steps', as in `limits_from_constraints`.
 """
 
@@ -18,7 +21,12 @@ import datetime
 from pathlib import Path
 from typing import Any
 
-from orchestrator.author_constraints import apply_author_values, author_values, missing_places
+from orchestrator.author_constraints import (
+    apply_author_values,
+    author_values,
+    effective_values,
+    missing_places,
+)
 from orchestrator.cache import (
     CacheEntry,
     compute_input_values,
@@ -106,7 +114,7 @@ def run_step(
     """Copies the author's values into `constraints.yaml` and writes the cache entry.
     `revision`/`saved_response` aren't used — there's no model."""
     text = require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
-    values = author_values(spec)
+    values = effective_values(spec, Path(problems_dir) / problem_id)
     updated = apply_author_values(text, values)
     path = primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
     backup = Backup(Path(problems_dir) / problem_id)

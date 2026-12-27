@@ -8,6 +8,8 @@ downloaded by `polygon pull`) or by hand survive `llm generate`. If
 `limits.yaml` already exists but the step hasn't run yet (the file was downloaded by `polygon
 pull`), the pipeline accepts the file as is (`pipeline.run_pipeline`);
 `llm generate --step limits_from_constraints --force` derives it again.
+Of a problem linked to Polygon an existing `limits.yaml` is never overwritten: its TL/ML are
+the actual ones, to change them edit it or pull (deleted — it is derived again).
 The previous version of the overwritten file — in `.llm_backup/`, as for the
 generative steps.
 
@@ -22,6 +24,7 @@ import datetime
 from pathlib import Path
 from typing import Any
 
+from orchestrator.author_constraints import is_linked
 from orchestrator.cache import (
     CacheEntry,
     compute_input_values,
@@ -112,6 +115,13 @@ def current_artifacts(
     )
 
 
+def _read_limits(path: Path) -> tuple[int, int] | None:
+    try:
+        return parse_limits(path.read_text(encoding="utf-8"))
+    except (OSError, LimitsError):
+        return None
+
+
 def run_step(
     problem_id: str,
     spec: ProblemSpec,
@@ -130,12 +140,16 @@ def run_step(
     path = primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
     backup = Backup(Path(problems_dir) / problem_id)
     created: list[Path] = []
-    written = _write_artifacts(
-        {LIMITS_FILENAME: render_limits(limits["time_limit_ms"], limits["memory_limit_mb"])},
-        lambda filename: path,
-        backup,
-        created=created,
-    )
+    derived = (limits["time_limit_ms"], limits["memory_limit_mb"])
+    kept = _read_limits(path) if is_linked(Path(problems_dir) / problem_id) else None
+    written: dict[str, Path] = {}
+    if kept is None:
+        written = _write_artifacts(
+            {LIMITS_FILENAME: render_limits(*derived)},
+            lambda filename: path,
+            backup,
+            created=created,
+        )
 
     input_values = compute_input_values(section, upstream)
     save_cache_entry(
@@ -154,6 +168,18 @@ def run_step(
         problems_dir=problems_dir,
     )
     notes = []
+    if kept is not None and kept != derived:
+        notes.append(
+            {
+                "field": LIMITS_FILENAME,
+                "kind": "proposed",
+                "explanation": (
+                    f"kept: TL {kept[0]} ms, ML {kept[1]} MB, though {CONSTRAINTS_ARTIFACT} has "
+                    f"{derived[0]} ms, {derived[1]} MB — the problem is linked to Polygon, "
+                    f"change the TL/ML there and pull, or in {LIMITS_FILENAME}"
+                ),
+            }
+        )
     if backup.directory is not None:
         notes.append(
             {

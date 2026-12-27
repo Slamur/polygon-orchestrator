@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from orchestrator.author_constraints import spec_differences
 from orchestrator.cascade import forecast_cascade, forecast_lines
 from orchestrator.checks.local_tests import (
     MANIFEST_FILENAME,
@@ -97,6 +98,8 @@ from orchestrator.polygon.sync import VALIDATOR_FILENAME, describe_keys
 from orchestrator.problem_paths import EXAMPLES_DIR, TEST_SCRIPT_FILENAME, ProblemPathError
 from orchestrator.spec import (
     SpecInitError,
+    SpecValidationError,
+    load_problem_spec,
     prepare_spec_init,
     spec_path,
     spec_review_marks,
@@ -362,6 +365,24 @@ def _review_marks_warning(args: argparse.Namespace) -> list[str]:
     return lines
 
 
+def _spec_differences_warning(args: argparse.Namespace) -> list[str]:
+    """A warning about the TL/ML and group scoring of the spec that a problem linked to Polygon
+    doesn't use (`author_constraints.spec_differences`) — as lines. No readable spec —
+    empty: the command that needs it reports that itself."""
+    try:
+        spec = load_problem_spec(args.problem_id, problems_dir=args.problems_dir)
+    except (SpecValidationError, OSError):
+        return []
+    differences = spec_differences(spec, Path(args.problems_dir) / args.problem_id)
+    if not differences:
+        return []
+    return [
+        "warning: the problem is linked to Polygon — the values of its files are used, not the "
+        "spec's:",
+        *(f"  {line}" for line in differences),
+    ]
+
+
 def cmd_llm_generate(args: argparse.Namespace) -> int:
     return _run_llm_pipeline(
         args,
@@ -490,6 +511,8 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
             Path(args.problems_dir) / args.problem_id,
             args.command_line,
         )
+        for line in _spec_differences_warning(args):
+            logger.warning(line)
     return 0 if result.ok else 1
 
 
@@ -521,7 +544,7 @@ def cmd_llm_status(args: argparse.Namespace) -> int:
     any_error = _print_step_statuses(args.problem_id, statuses, spec_error)
     for line in forecast_lines(forecast_cascade(statuses)):
         print(line)
-    for line in _review_marks_warning(args):
+    for line in [*_review_marks_warning(args), *_spec_differences_warning(args)]:
         print(line)
     return 1 if any_error else 0
 
@@ -966,6 +989,8 @@ def cmd_polygon_pull(args: argparse.Namespace) -> int:
             logger.error("[pull] %s", exc)
             print(f"{_shorten_error(str(exc))} (details: {log_path})", file=sys.stderr)
             return 1
+        for line in _spec_differences_warning(args):
+            logger.warning(line)
 
     def items(*statuses: str) -> list:
         return [item for item in result.items if item.status in statuses]

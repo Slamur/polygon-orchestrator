@@ -402,7 +402,8 @@ Without `--draft`, an existing `spec.yaml` isn't overwritten.
 The steps in order: `statement_draft` → `constraints_pick` →
 `constraints_from_spec` (mechanical: the TL/ML and the test groups' points, dependencies and
 policies of the spec into `constraints.yaml` — editing them in the spec calls no model for
-it) → `limits_from_constraints` (mechanical, without the model) → `validator_tests` (the model
+it; once the problem is linked to Polygon, the values its files have win and the spec only fills in
+missing ones — a difference is a warning in `llm generate`, `llm status` and `polygon pull`) → `limits_from_constraints` (mechanical, without the model) → `validator_tests` (the model
 writes `validator_tests.yaml`, boundary tests of every reading and check of the validator)
 → `run_validator_tests` (mechanical: the validator on them) → `tests_plan` (the test
 design `tests_design.yaml` from the model) → `tests_plan_from_design` (mechanical: the plan
@@ -712,7 +713,7 @@ problems/<problem path>/   your problems (not in git)
   authoring/draft-tutorial.md a free-form tutorial draft for llm tutorial
   statement/<code>/          the statement (.tex) and tutorial (optional tutorial.tex) in a language: ru/, en/, …
   statement/examples/        examples — shared by all languages
-  limits.yaml                the actual TL/ML (can be edited by hand)
+  limits.yaml                the actual TL/ML (can be edited by hand); wins over the spec once linked to Polygon
   validator.cpp, checker.cpp, interactor.cpp
   validator_tests.yaml       the validator tests (validator_tests): boundary tests of every check
   checker_tests.yaml         the checker tests (checker_tests): a test per branch that rejects an answer

@@ -60,7 +60,8 @@ pipeline. What is context:
   it); the code of the other `ok` solutions — for `solutions_slow`, `solutions_wrong`;
 - how every solution did on each test group — for `solutions_groups`;
 - the values the orchestrator itself copies from the spec into `constraints.yaml` — TL/ML and
-  the groups' points, `dependencies` and policies — for `constraints_pick`
+  the groups' points, `dependencies` and policies (of a problem linked to Polygon — keeps
+  from its files) — for `constraints_pick`
   (`.claude/rules/step-roles/2-constraints_pick.md`);
 - `validator.cpp` and `constraints.yaml` outside the `validator` section and the group
   names — for `validator_tests`; `checker.cpp` — for `checker_tests`.
