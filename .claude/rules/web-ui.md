@@ -29,11 +29,15 @@ its steps are in, why, and what the next run will do.
 - **Dependencies** — the extra `.[web]` (FastAPI, uvicorn; Jinja is there anyway), no Node and no
   frontend build. The console commands work without the extra; `.[dev]` includes it.
 - The summary of a problem in the list: a spec error; an older cache (only `unknown` steps);
-  `needs attention` — `failed`, `conflict`, `uncertain`, `unknown`, and `blocked` when no step
-  before it runs; otherwise what the next `llm generate` runs. `tutorial_draft` isn't a part of
+  `needs attention` — `failed`, `conflict`, `uncertain`, `unknown`, and `blocked` when none of
+  the steps it depends on runs; otherwise what the next `llm generate` runs. `tutorial_draft` isn't a part of
   the next run.
 - The problem page: what needs the author; the older cache — once, not per step; the forecast
   (an estimate, the page says so); the warnings of `llm status`; every step with its state
   (named as in the console, `views.STATE_LEGEND` explains them), the reason and what the next
   `llm generate` does with it; the polygon steps. A new step needs a title in
   `views.STEP_TITLES`.
+- Reports (`reports.py`): `llm_reports/**/*.md` split into blocks by the small part of Markdown
+  `llm_report.py` writes; anything else in them stays text, and a report never becomes HTML.
+  Only a report listed from the problem's directory can be opened. If `llm_report.py` starts
+  to write something new (a table, another kind of block), teach `parse_report` too.

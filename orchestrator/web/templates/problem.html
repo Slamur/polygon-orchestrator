@@ -9,6 +9,11 @@
 {% endif %}
 {% endmacro %}
 
+{% macro report_link(name) %}
+{% if name in reports %}<a class="report-link" href="/report/{{ address }}?name={{ name | urlencode }}">report</a>
+<span class="detail">{{ reports[name].written }}</span>{% endif %}
+{% endmacro %}
+
 {% block content %}
 <h1>{{ address }}</h1>
 {% if old_layout %}
@@ -24,7 +29,8 @@ command on the problem moves them, e.g. <code>orchestrator {{ address }} llm sta
 <section class="note bad"><strong>Needs you</strong>
 <ul>
 {% for step in attention %}
-<li><a href="#{{ step.step_name }}">{{ step.step_name }}</a> ({{ step.state }}): {{ step.detail }}</li>
+<li><a href="#{{ step.step_name }}">{{ step.step_name }}</a> ({{ step.state }}): {{ step.detail }}
+{% if step.step_name in reports %}<a href="/report/{{ address }}?name={{ step.step_name }}">report</a>{% endif %}</li>
 {% endfor %}
 </ul></section>
 {% endif %}
@@ -55,7 +61,7 @@ tests for the wrong solutions no test catches) aren't counted.</p>
 
 <h2>Steps</h2>
 <div class="table"><table>
-<thead><tr><th>Step</th><th>State</th><th>Next run</th><th>Why</th></tr></thead>
+<thead><tr><th>Step</th><th>State</th><th>Next run</th><th>Why</th><th>Last run</th></tr></thead>
 <tbody>
 {% for step in steps %}
 <tr id="{{ step.name }}" class="{{ step.tone }}">
@@ -63,6 +69,7 @@ tests for the wrong solutions no test catches) aren't counted.</p>
 <td><span class="badge {{ step.tone }}">{{ step.state }}</span></td>
 <td>{{ step.next_run }}</td>
 <td class="why">{{ step.detail }}</td>
+<td>{{ report_link(step.name) }}</td>
 </tr>
 {% endfor %}
 </tbody>
@@ -73,6 +80,16 @@ tests for the wrong solutions no test catches) aren't counted.</p>
 <dt><span class="badge {{ tone }}">{{ name }}</span></dt><dd>{{ meaning }}</dd>
 {% endfor %}
 </dl></details>
+{% endif %}
+
+{% if other_reports %}
+<h2>Other reports</h2>
+<ul>
+{% for report in other_reports %}
+<li><a href="/report/{{ address }}?name={{ report.name | urlencode }}">{{ report.name }}</a>
+<span class="muted">{{ report.written }}</span></li>
+{% endfor %}
+</ul>
 {% endif %}
 
 <h2>Polygon</h2>

@@ -9,6 +9,8 @@
   --ok: light-dark(#1a7f37, #56c271);
   --run: light-dark(#8a5a00, #e0ae45);
   --bad: light-dark(#c62828, #ff8078);
+  --add-back: light-dark(#e2f6e7, #17351f);
+  --del-back: light-dark(#fdeaea, #432020);
 }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--text); background: var(--back); font: 15px/1.5 system-ui, sans-serif; }
@@ -46,6 +48,22 @@ tr.none { color: var(--muted); }
 tr:target { background: var(--panel); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
 dd { margin: 0; }
+.muted { color: var(--muted); font-size: 13px; }
+.report h1 { font-size: 22px; }
+.report h3, .report h4 { font-size: 15px; margin: 18px 0 6px; }
+.report .text, .report .item { white-space: pre-line; overflow-wrap: anywhere; }
+.report .item { margin: 6px 0 6px 18px; }
+.report .item::before { content: "•"; float: left; margin-left: -14px; color: var(--muted); }
+.report .level1 { margin-left: 36px; }
+.report .level2, .report .level3 { margin-left: 54px; }
+.report .item + .code { margin-left: 18px; }
+.code { padding: 8px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.line { display: block; padding: 0 12px; min-height: 1.5em; }
+.line.add { background: var(--add-back); }
+.line.del { background: var(--del-back); }
+.line.meta { color: var(--muted); }
+.added { color: var(--ok); font-size: 13px; }
+.removed { color: var(--bad); font-size: 13px; }
 @media (max-width: 760px) {
   main { padding: 8px 12px 32px; }
   .problems li, .summaries { grid-template-columns: 1fr; gap: 4px; }
