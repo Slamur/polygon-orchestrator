@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -178,6 +179,9 @@ class StepOutcome:
     compile_errors: dict[str, str] = field(default_factory=dict)
     # Written source files with non-ASCII characters (artifact name -> message).
     charset_errors: dict[str, str] = field(default_factory=dict)
+    # A failed local run whose steps revise in the same run (`revise_attempts`): the author's
+    # comment in the previous report still goes to them, so the new report keeps it.
+    revising: bool = False
     # A failed local run: the end of `detail` advising to run `llm generate` again —
     # removed when the same run revises with the run's report (`revise_attempts`).
     rerun_hint: str = ""
@@ -191,10 +195,23 @@ class PipelineResult:
     outcomes: list[StepOutcome] = field(default_factory=list)
     stopped_uncertain: bool = False
     spec_error: str | None = None
+    # Called with each outcome as soon as it is final (`run_pipeline`).
+    on_outcome: Callable[[StepOutcome], None] | None = field(default=None, repr=False)
 
     @property
     def ok(self) -> bool:
         return self.spec_error is None and not self.stopped_uncertain
+
+    def add(self, outcome: StepOutcome) -> None:
+        self.outcomes.append(outcome)
+        # Whether the steps of a failed local run revise in the same run is decided later,
+        # and it changes the outcome (`run_pipeline`, `run_revising`).
+        if outcome.status != OUTCOME_FAILED:
+            self.announce(outcome)
+
+    def announce(self, outcome: StepOutcome) -> None:
+        if self.on_outcome is not None:
+            self.on_outcome(outcome)
 
 
 def _artifact_present(path: Path) -> bool:
@@ -575,7 +592,7 @@ def _run_step_into(
         )
     except GateFailedError as exc:
         # The solutions don't behave as their names say: the report is in `llm_reports/`.
-        result.outcomes.append(
+        result.add(
             StepOutcome(
                 step_name,
                 OUTCOME_FAILED,
@@ -595,9 +612,7 @@ def _run_step_into(
             f"fix {problem_address(problems_dir, problem_id)}/authoring/spec.yaml "
             "and run the step again"
         )
-        result.outcomes.append(
-            StepOutcome(step_name, OUTCOME_UNCERTAIN, detail, notes=exc.notes, ran=True)
-        )
+        result.add(StepOutcome(step_name, OUTCOME_UNCERTAIN, detail, notes=exc.notes, ran=True))
         result.stopped_uncertain = True
         return False
     except LLMCallError as exc:
@@ -610,7 +625,7 @@ def _run_step_into(
                 f"'orchestrator {problem_address(problems_dir, problem_id)} "
                 f"llm apply --step {step_name}' applies it without calling the model"
             )
-        result.outcomes.append(StepOutcome(step_name, OUTCOME_ERROR, message, ran=True))
+        result.add(StepOutcome(step_name, OUTCOME_ERROR, message, ran=True))
         result.stopped_uncertain = True
         return False
     except ValueError as exc:
@@ -624,7 +639,7 @@ def _run_step_into(
                 f"'orchestrator {problem_address(problems_dir, problem_id)} "
                 f"llm apply --step {step_name}' applies it without calling the model"
             )
-        result.outcomes.append(StepOutcome(step_name, OUTCOME_ERROR, message, ran=True))
+        result.add(StepOutcome(step_name, OUTCOME_ERROR, message, ran=True))
         result.stopped_uncertain = True
         return False
 
@@ -652,7 +667,7 @@ def _run_step_into(
                 f"'orchestrator {address} llm apply --step {step_name}' applies it)"
             )
         detail = f"{detail}; {resolve}" if detail else resolve
-    result.outcomes.append(
+    result.add(
         StepOutcome(
             step_name,
             OUTCOME_CONFLICT if conflicts_dir is not None else step_result.status,
@@ -693,6 +708,7 @@ def run_pipeline(
     tutorial_refs: list[str] | None = None,
     survivor_rounds: int = 1,
     revise_attempts: int = 0,
+    on_outcome: Callable[[StepOutcome], None] | None = None,
     prompts_dir: Path = PROMPTS_DIR,
     problems_dir: Path = PROBLEMS_DIR,
     templates_dir: Path = TEMPLATES_DIR,
@@ -741,6 +757,9 @@ def run_pipeline(
     makes the steps it reported on revise with its report (`gates.LocalRun.revising_steps`), and the
     pipeline goes on from the first of them.
 
+    `on_outcome` is called with the outcome of each step right after the step, so what it
+    records (the step's report) survives an interruption of a later step.
+
     It stops (without raising an exception) at the first `StepUncertainError` —
     `result.stopped_uncertain=True`, `result.outcomes` contains everything that
     managed to work. Likewise — on a model response that failed the check
@@ -759,7 +778,7 @@ def run_pipeline(
     except SpecValidationError as exc:
         return PipelineResult(problem_id=problem_id, spec_error=str(exc))
 
-    result = PipelineResult(problem_id=problem_id)
+    result = PipelineResult(problem_id=problem_id, on_outcome=on_outcome)
     upstream_artifacts: dict[str, Any] = {}
 
     if only_step is not None:
@@ -779,7 +798,7 @@ def run_pipeline(
             templates_dir=templates_dir,
         )
         if outdated:
-            result.outcomes.append(
+            result.add(
                 _hash_version_outcome(
                     CACHE_CHECK, outdated, problem_id, problems_dir, only_step=only_step
                 )
@@ -799,16 +818,14 @@ def run_pipeline(
             if skip_detail is None and step_name == SURVIVORS_STEP and survivor_rounds == 0:
                 skip_detail = "--survivor-rounds 0 — no tests for surviving solutions"
             if skip_detail is not None:
-                result.outcomes.append(
-                    StepOutcome(step_name, OUTCOME_SKIPPED_OPTIONAL, skip_detail)
-                )
+                result.add(StepOutcome(step_name, OUTCOME_SKIPPED_OPTIONAL, skip_detail))
                 continue
 
             pending = None
             if apply_pending:
                 pending = load_pending_response(problem_id, step_name, problems_dir=problems_dir)
                 if pending is None:
-                    result.outcomes.append(
+                    result.add(
                         StepOutcome(
                             step_name,
                             OUTCOME_NO_PENDING,
@@ -841,7 +858,7 @@ def run_pipeline(
                 # run successfully yet) or no step input, SpecReferenceError — a spec reference isn't
                 # found: the spec or the run needs fixing. It isn't uncertain, but the
                 # pipeline stops the same way — with a message, not a traceback.
-                result.outcomes.append(StepOutcome(step_name, OUTCOME_ERROR, str(exc)))
+                result.add(StepOutcome(step_name, OUTCOME_ERROR, str(exc)))
                 result.stopped_uncertain = True
                 return False
 
@@ -860,7 +877,7 @@ def run_pipeline(
                     pending, module, problem_id, spec, cache_entry, hashes, problems_dir
                 )
                 if problem is not None:
-                    result.outcomes.append(
+                    result.add(
                         StepOutcome(
                             step_name,
                             OUTCOME_ERROR,
@@ -891,7 +908,7 @@ def run_pipeline(
                 and cache_entry.conflicts is not None
                 and not (force or fresh)
             ):
-                result.outcomes.append(
+                result.add(
                     StepOutcome(
                         step_name,
                         OUTCOME_CONFLICT,
@@ -904,7 +921,7 @@ def run_pipeline(
             elif not (force or fresh) and _freshness_unknown(
                 step_name, cache_entry, hashes, artifact_present
             ):
-                result.outcomes.append(
+                result.add(
                     _hash_version_outcome(
                         step_name,
                         {step_name: cache_entry},
@@ -926,7 +943,7 @@ def run_pipeline(
                 # pull`, solutions written by the author) — they are more up to date than what
                 # the step would write.
                 _save_accepted_entry(problem_id, step_name, hashes, problems_dir)
-                result.outcomes.append(
+                result.add(
                     StepOutcome(
                         step_name,
                         OUTCOME_CACHE_HIT,
@@ -941,7 +958,7 @@ def run_pipeline(
                 and hashes.forced_reason is None
             ):
                 if step_name in GATE_STEPS and cache_entry.status == GATE_FAILED:
-                    result.outcomes.append(
+                    result.add(
                         StepOutcome(
                             step_name,
                             OUTCOME_FAILED,
@@ -951,7 +968,7 @@ def run_pipeline(
                     )
                     result.stopped_uncertain = True
                     return False
-                result.outcomes.append(
+                result.add(
                     StepOutcome(
                         step_name,
                         OUTCOME_CACHE_HIT,
@@ -1011,20 +1028,25 @@ def run_pipeline(
         `steps` from the first of them, while the run has revisions left."""
         while not run_steps(steps, round_reasons):
             failed = result.outcomes[-1]
-            if not revising or failed.status != OUTCOME_FAILED:
+            if failed.status != OUTCOME_FAILED:
                 return False
             used = gate_revisions.get(failed.step_name, 0)
-            if used >= revise_attempts:
-                return False
-            to_revise = _STEP_MODULES[failed.step_name].revising_steps(
-                problem_id, spec, problems_dir=problems_dir
+            to_revise = (
+                _STEP_MODULES[failed.step_name].revising_steps(
+                    problem_id, spec, problems_dir=problems_dir
+                )
+                if revising and used < revise_attempts
+                else []
             )
             if not to_revise:
+                result.announce(failed)
                 return False
             gate_revisions[failed.step_name] = used + 1
             failed.detail = failed.detail.removesuffix(failed.rerun_hint)
+            failed.revising = True
+            result.announce(failed)
             result.stopped_uncertain = False
-            result.outcomes.append(
+            result.add(
                 StepOutcome(
                     f"revision {used + 1} of {revise_attempts}",
                     OUTCOME_RECHECK,
@@ -1058,7 +1080,7 @@ def _survivor_rounds(result: PipelineResult, run_steps, survivor_rounds: int) ->
         survivors_outcome = result.outcomes[-1]
         if survivors_outcome.step_name != SURVIVORS_STEP or not survivors_outcome.artifact_paths:
             return
-        result.outcomes.append(
+        result.add(
             StepOutcome(
                 f"round {round_number}",
                 OUTCOME_RECHECK,

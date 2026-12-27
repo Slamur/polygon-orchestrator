@@ -52,6 +52,7 @@ from orchestrator.drafts import DRAFTS_DIR, DraftError, find_draft
 from orchestrator.llm_client import LLMCallError
 from orchestrator.llm_report import (
     note_counts,
+    report_path,
     write_accept_report,
     write_spec_critic_reports,
     write_spec_from_draft_report,
@@ -268,33 +269,49 @@ def _log_traceback_to_file(handler: logging.Handler, message: str) -> None:
     handler.handle(record)
 
 
-def _print_pipeline_result(
-    logger: logging.Logger,
-    result,
-    file_handler: logging.Handler,
-    problem_dir: Path,
-    command_line: str,
-) -> None:
-    """The summary of `llm generate`/`apply`: to the console — a line per step and the path to
+class _StepReports:
+    """`run_pipeline`'s `on_outcome`: the report `llm_reports/<step>.md` of a step that worked
+    and its notes in the problem's log file — right after the step, not at the end of the
+    run: its cache entry is already saved, so after an interruption the next run would skip
+    the step and nobody would see its notes."""
+
+    def __init__(self, file_handler: logging.Handler, problem_dir: Path, command_line: str) -> None:
+        self._file_handler = file_handler
+        self._problem_dir = problem_dir
+        self._command_line = command_line
+
+    def __call__(self, outcome) -> None:
+        if not outcome.ran:
+            return
+        label = _outcome_label(outcome)
+        write_step_report(
+            self._problem_dir, outcome, status_label=label, command_line=self._command_line
+        )
+        _log_to_file(self._file_handler, f"  {outcome.step_name}: {label}")
+        for line in _outcome_detail_lines(outcome):
+            _log_to_file(self._file_handler, line)
+
+
+def _outcome_label(outcome) -> str:
+    return _OUTCOME_LABELS.get(outcome.status, outcome.status)
+
+
+def _print_pipeline_result(logger: logging.Logger, result, problem_dir: Path) -> None:
+    """The summary of `llm generate`/`apply`: a line per step and the path to
     the report `llm_reports/<step>.md` of a step that worked (the model's notes, files,
-    diffs — there, see `llm_report`); to the problem's log file — also all the notes and
-    files, so that the run history in it stays complete."""
+    diffs — there, see `llm_report`; it is already written, `_StepReports`)."""
     logger.info(f"=== {result.problem_id} ===")
     if result.spec_error is not None:
         logger.info(result.spec_error)
         return
 
     for outcome in result.outcomes:
-        label = _OUTCOME_LABELS.get(outcome.status, outcome.status)
-        line = f"  {outcome.step_name}: {label}"
+        line = f"  {outcome.step_name}: {_outcome_label(outcome)}"
         if outcome.detail:
             line += f" — {outcome.detail}"
         logger.info(line)
         if not outcome.ran:
             continue
-        report = write_step_report(
-            problem_dir, outcome, status_label=label, command_line=command_line
-        )
         summary = [note_counts(outcome.notes)]
         if outcome.compile_errors:
             summary.append(f"{len(outcome.compile_errors)} compile error(s)")
@@ -303,9 +320,8 @@ def _print_pipeline_result(
         if outcome.removed or outcome.renamed:
             summary.append(f"{len(outcome.removed) + len(outcome.renamed)} removed/renamed")
         summary = [part for part in summary if part]
+        report = report_path(problem_dir, outcome.step_name)
         logger.info(f"      report: {report}" + (f" ({'; '.join(summary)})" if summary else ""))
-        for detail_line in _outcome_detail_lines(outcome):
-            _log_to_file(file_handler, detail_line)
 
     if result.stopped_uncertain:
         logger.info(f"  ! pipeline stopped for '{result.problem_id}' — see the step above")
@@ -448,6 +464,7 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
         print(f"unknown step '{args.step}', allowed: {', '.join(LLM_STEPS)}", file=sys.stderr)
         return 2
 
+    problem_dir = Path(args.problems_dir) / args.problem_id
     with _problem_log_handler(
         logger, args.problems_dir, args.problem_id, LLM_GENERATION_LOG, args.command_line
     ) as file_handler:
@@ -459,6 +476,7 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
                 args.problem_id,
                 **mode,
                 only_step=args.step,
+                on_outcome=_StepReports(file_handler, problem_dir, args.command_line),
                 prompts_dir=args.prompts_dir,
                 problems_dir=args.problems_dir,
                 templates_dir=args.templates_dir,
@@ -468,13 +486,7 @@ def _run_llm_pipeline(args: argparse.Namespace, **mode) -> int:
                 file_handler, f"unhandled error while processing '{args.problem_id}'"
             )
             raise
-        _print_pipeline_result(
-            logger,
-            result,
-            file_handler,
-            Path(args.problems_dir) / args.problem_id,
-            args.command_line,
-        )
+        _print_pipeline_result(logger, result, problem_dir)
         for line in spec_differences_warning(args.problem_id, problems_dir=args.problems_dir):
             logger.warning(line)
     return 0 if result.ok else 1

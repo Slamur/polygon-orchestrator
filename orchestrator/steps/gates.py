@@ -31,7 +31,7 @@ from orchestrator.cache import (
     save_cache_entry,
 )
 from orchestrator.cache import compute_input_hash as _cache_compute_input_hash
-from orchestrator.llm_report import COMMENT_MARKER, report_path
+from orchestrator.llm_report import read_author_comment, report_path
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.spec import ProblemSpec
 from orchestrator.step_inputs import INPUT, constraints_group_fields, run_files, select_inputs
@@ -324,17 +324,6 @@ def forced_rerun(
         return gate.revision_reason(report_of(upstream_artifacts))
 
     return forced_rerun_reason
-
-
-def read_author_comment(problem_dir: Path, step_name: str) -> str | None:
-    """What the author wrote in the report after `COMMENT_MARKER`; `None` — nothing."""
-    path = report_path(problem_dir, step_name)
-    if not path.is_file():
-        return None
-    _, marker, comment = path.read_text(encoding="utf-8").partition(COMMENT_MARKER)
-    if not marker:
-        return None
-    return comment.strip() or None
 
 
 def _run_report_path(problem_id: str, step_name: str, *, problems_dir: Path) -> Path:
