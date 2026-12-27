@@ -17,6 +17,7 @@ from orchestrator.pipeline import (
     STATUS_STALE,
     STATUS_UNCERTAIN,
     STATUS_UNKNOWN,
+    STEP_DEPENDENCIES,
     StepStatus,
 )
 from orchestrator.polygon.pipeline import compute_polygon_step_statuses
@@ -127,16 +128,18 @@ def has_old_layout(problem_dir: Path) -> bool:
 
 def needs_attention(statuses: list[StepStatus]) -> list[StepStatus]:
     """The steps the author has to look at. A `blocked` step usually just waits for the files
-    of a step before it — it is here only if none of those runs."""
+    of the steps it depends on — it is here only if none of those runs."""
     found = []
-    earlier_runs = False
+    running: set[str] = set()
     for status in statuses:
-        if status.state in _ATTENTION_STATES or (
-            status.state == STATUS_BLOCKED and not earlier_runs
-        ):
+        if status.step_name in GATE_STEPS:  # they read almost everything
+            waits = bool(running)
+        else:
+            waits = not running.isdisjoint(STEP_DEPENDENCIES.get(status.step_name, ()))
+        if status.state in _ATTENTION_STATES or (status.state == STATUS_BLOCKED and not waits):
             found.append(status)
         elif status.step_name not in ON_DEMAND_STEPS and will_run(status):
-            earlier_runs = True
+            running.add(status.step_name)
     return found
 
 
@@ -220,6 +223,8 @@ def _next_run(status: StepStatus, forecast: CascadeForecast) -> str:
         return "doesn't start"
     if status.state == STATUS_FAILED:
         return "stops here, unless its input changes"
+    if status.state == STATUS_BLOCKED:
+        return "runs, once its input can be read"
     if will_run(status):
         return "runs"
     causes = forecast.possible.get(status.step_name)

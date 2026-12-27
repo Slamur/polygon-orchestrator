@@ -22,6 +22,7 @@ from orchestrator.problem_paths import (
 )
 from orchestrator.problem_state import LlmState, collect_llm_state
 from orchestrator.web import views
+from orchestrator.web.reports import parse_report, report_files
 
 _WEB_DIR = Path(__file__).resolve().parent
 _ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
@@ -93,7 +94,10 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
     @app.get("/problem/{address:path}", response_class=HTMLResponse)
     def problem_page(request: Request, address: str):
         problems_dir, path = find_problem(address)
+        reports = report_files(problems_dir / path)
         context = {
+            "reports": reports,
+            "other_reports": [r for name, r in reports.items() if name not in views.STEP_TITLES],
             "address": problem_address(problems_dir, path),
             "polygon": views.polygon_rows(path, problems_dir),
             "old_layout": views.has_old_layout(problems_dir / path),
@@ -112,5 +116,18 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
                 "legend": views.STATE_LEGEND,
             }
         return pages.TemplateResponse(request, "problem.html", context)
+
+    @app.get("/report/{address:path}", response_class=HTMLResponse)
+    def report_page(request: Request, address: str, name: str):
+        problems_dir, path = find_problem(address)
+        report = report_files(problems_dir / path).get(name)
+        if report is None:
+            raise HTTPException(404, f"no report {name} of {address}")
+        context = {
+            "address": problem_address(problems_dir, path),
+            "report": report,
+            "blocks": parse_report(report.path.read_text(encoding="utf-8", errors="replace")),
+        }
+        return pages.TemplateResponse(request, "report.html", context)
 
     return app

@@ -698,7 +698,8 @@ The first page lists all problems of `problems/` and `examples/`: whether the ge
 are up to date, what the next `llm generate` runs and what needs you, and what isn't pushed to
 Polygon (by the local data: edits made on Polygon itself aren't visible). A problem's page has
 what needs you, a forecast of the next `llm generate` and every step with its state, the reason
-and what the next run does with it. Reload a page to see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
+and what the next run does with it, with a link to the report of its last run: the model's
+notes and the diffs of the files it changed. Reload a page to see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
 the port, `--base-dir` — the directory containing `problems/` and `examples/`.
 
 ### Environment variables (`.env`)

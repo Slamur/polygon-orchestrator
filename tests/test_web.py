@@ -47,6 +47,15 @@ def test_summary_of_an_up_to_date_problem(client):
     assert "not linked" in page
 
 
+def test_new_problem_is_not_generated_yet_and_needs_nothing(client, problems_dir):  # noqa: F811
+    for path in (problems_dir / "p1").rglob("*"):
+        if path.is_file() and path.name != "spec.yaml":
+            path.unlink()
+
+    assert "not generated yet" in client.get("/summary/problems/p1").text
+    assert "Needs you" not in client.get("/problem/problems/p1").text
+
+
 def test_summary_names_the_calls_of_the_next_run(client, problems_dir):  # noqa: F811
     _edit_spec(problems_dir, "N = 1 (the minimal case)", "N = 2")
 
@@ -174,7 +183,7 @@ def _rows(*statuses):
         ("stale", views.TONE_RUN, "runs"),
         ("not run", views.TONE_RUN, "runs"),
         ("uncertain", views.TONE_BAD, "runs"),
-        ("blocked", views.TONE_RUN, "runs"),
+        ("blocked", views.TONE_RUN, "runs, once its input can be read"),
         ("conflict", views.TONE_BAD, "stops here"),
         ("failed", views.TONE_BAD, "stops here, unless its input changes"),
         ("unknown", views.TONE_RUN, "doesn't start"),
@@ -224,13 +233,20 @@ def _summary(*statuses):
 
 
 def test_step_blocked_by_one_that_runs_only_waits():
-    summary = _summary(("statement_draft", "stale"), ("constraints_pick", "blocked"))
+    summary = _summary(("constraints_pick", "stale"), ("validator_tests", "blocked"))
 
     assert (summary.tone, summary.text) == (views.TONE_RUN, "to run: 2")
 
 
+def test_blocked_local_run_waits_for_any_step_that_runs():
+    assert _summary(("generators_draft", "stale"), ("run_tests", "blocked")).tone == views.TONE_RUN
+    assert _summary(("generators_draft", "cache hit"), ("run_tests", "blocked")).tone == (
+        views.TONE_BAD
+    )
+
+
 def test_step_blocked_by_nothing_that_runs_needs_the_author():
-    summary = _summary(("statement_draft", "cache hit"), ("constraints_pick", "blocked"))
+    summary = _summary(("statement_draft", "stale"), ("constraints_pick", "blocked"))
 
     assert (summary.tone, summary.detail) == (views.TONE_BAD, "constraints_pick: blocked")
 

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}{{ report.name }} · {{ address }}{% endblock %}
+{% block crumbs %} / <a href="/problem/{{ address }}">{{ address }}</a> / {{ report.name }}{% endblock %}
+
+{% macro inline(spans) -%}
+{% for span in spans %}
+{%- if span.kind == "code" %}<code>{{ span.text }}</code>
+{%- elif span.kind == "bold" %}<strong>{{ span.text }}</strong>
+{%- else %}{{ span.text }}{% endif %}
+{%- endfor %}
+{%- endmacro %}
+
+{% macro show(block) %}
+{% if block.kind == "heading" %}
+<h{{ [block.level, 4] | min }}>{{ inline(block.spans) }}</h{{ [block.level, 4] | min }}>
+{% elif block.kind == "item" %}
+<div class="item level{{ [block.level, 3] | min }}">{{ inline(block.spans) }}</div>
+{% elif block.kind == "code" %}
+<pre class="code">{% for css, line in block.lines %}<span class="line {{ css }}">{{ line }}
+</span>{% endfor %}</pre>
+{% elif block.kind == "file" %}
+<details open class="file"><summary><code>{{ block.title }}</code>
+<span class="added">+{{ block.added }}</span> <span class="removed">−{{ block.removed }}</span></summary>
+{% for child in block.children %}{{ show(child) }}{% endfor %}
+</details>
+{% else %}
+<p class="text">{{ inline(block.spans) }}</p>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<article class="report">
+{% for block in blocks %}{{ show(block) }}{% endfor %}
+</article>
+{% endblock %}
