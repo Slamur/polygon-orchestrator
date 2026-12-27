@@ -81,6 +81,16 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    call to rewrite one number. A value the file has no place for (a group it doesn't list) is
    a note, not an error. A TL set back to `null` stays in the file: the model proposes another
    one only on `--force`. The spec sets none of them — skipped.
+   **Linked to Polygon (`polygon_state.json` exists) — Polygon wins, not the spec**: the
+   values the problem's files already have stay, in `constraints_from_spec` and against the
+   response of `constraints_pick` alike (also for the check of the points' sum: points that
+   aren't the model's aren't its mistake); the spec only fills in a group or a value the files
+   don't have (`author_constraints.effective_values`; an absent policy or `dependencies` is
+   its default, not a missing value). A difference is a warning at the end of `llm generate`,
+   in `llm status` and in `polygon pull` (`spec_differences`: both values, the one in use,
+   where to change it) — no history of the spec's values and no three-way merge. Why: the
+   spec holds defaults, the numbers are tuned on Polygon, and nobody goes back to the spec
+   for them; copying all values on an edit of one used to undo the pulled ones.
    After them comes the mechanical step **`limits_from_constraints`**
    (without the model, `step_order.MECHANICAL_STEPS`): it writes `limits.yaml` —
    the problem's actual TL/ML, which `polygon push` uploads and
@@ -89,7 +99,9 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
    `.llm_backup/`) only when they changed: TL/ML fixed on Polygon
    or by hand survive `llm generate`. If `limits.yaml` already exists but the step
    hasn't run yet (the file was downloaded by `polygon pull`), the file is accepted as is;
-   `llm generate --step limits_from_constraints --force` derives it again.
+   `llm generate --step limits_from_constraints --force` derives it again. Of a problem linked
+   to Polygon an existing `limits.yaml` is never overwritten, `--force` included: it holds the
+   TL/ML in use; a difference from `constraints.yaml` is a note. Deleted — derived again.
 
    **`validator_tests`** (`orchestrator/steps/validator_tests.py`) — the validator's tests,
    Polygon's "Validator tests" (an input, `VALID`/`INVALID` and, with test groups, optionally

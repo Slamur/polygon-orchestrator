@@ -8,7 +8,8 @@ problem's TL/ML with it, and it can be edited by hand. It is derived from
 `constraints.yaml` by the `limits_from_constraints` step
 (`orchestrator/steps/limits_from_constraints.py`) — only when the TL/ML in
 `constraints.yaml` changed, so an edit of the TL/ML on Polygon or by hand
-survives `llm generate`.
+survives `llm generate`; of a problem linked to Polygon an existing `limits.yaml` is never
+overwritten.
 
 The keys are the same as in `constraints.yaml` (`limits.time_limit_seconds`,
 `limits.memory_limit_mb`), at the document root.
