@@ -82,7 +82,9 @@ In scope:
   the reverse direction — `polygon pull`; a contest (`contests/<contest path>/contest.yaml`)
   — only `polygon status`, its problems on Polygon against the config (the API can only
   read a contest). Details — `.claude/rules/polygon.md`.
-  The remaining integration steps (other files, packages) — later.
+  The remaining integration steps (other files, packages) — later;
+- a local web UI (`orchestrator-ui`, `orchestrator/web/`): the state of the problems in the
+  browser, view only. Details — `.claude/rules/web-ui.md`.
 
 Out of scope (deliberately, to be added separately later):
 - a full judging loop (distinguishing TLE/MLE/RE, batch stress testing,
@@ -130,6 +132,7 @@ concerns, — read the rule yourself:
 | addressing problems and groups, the `authoring/` layout, `init`, Tab completion | `.claude/rules/cli.md` |
 | `llm` commands (generate, tutorial, status, apply, accept), logs and reports | `.claude/rules/llm-commands.md` |
 | `local` commands (check, run, fix, clear) | `.claude/rules/local-checks.md` |
+| the web UI (`orchestrator-ui`) | `.claude/rules/web-ui.md` |
 | polygon steps, `polygon push|status|pull`, the sync base | `.claude/rules/polygon.md` |
 | `templates/`, `examples/`, spec references | `.claude/rules/materials.md` |
 | spec format | `docs/SPEC_FORMAT.md` |
@@ -188,6 +191,7 @@ the user can see it) in the same PR.
 │   ├── llm_client.py, model_contracts.py  # the LLMClient Protocol and ModelResponse
 │   ├── llm_clients/                 # ClaudeCodeClient (default), AnthropicClient; __init__ imports nothing
 │   ├── polygon/                     # client, signing, state, sync, pull, steps/, pipeline; __init__ imports nothing
+│   ├── web/                         # the web UI, view only (`orchestrator-ui`, extra `.[web]`); the core doesn't import it
 │   └── checks/                      # compile_check, run_with_timeout, test_script_check, local_tests,
 │                                    # statement_check, solutions_run, validator_tests, checker_tests,
 │                                    # FreemarkerRender.java

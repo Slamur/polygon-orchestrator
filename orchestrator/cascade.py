@@ -42,7 +42,7 @@ class CascadeForecast:
         return [step for step in self.possible if step not in MECHANICAL_STEPS]
 
 
-def _will_run(status: StepStatus) -> bool:
+def will_run(status: StepStatus) -> bool:
     """A step that never ran but whose files exist is kept as is (`ADOPTED_STEPS`) — its status
     says so in `detail`."""
     if status.state == STATUS_NOT_RUN and status.detail:
@@ -64,8 +64,8 @@ def forecast_cascade(statuses: list[StepStatus]) -> CascadeForecast:
             producer = by_name.get(source)
             if producer is None or not _may_change(producer, step):
                 continue
-            found += [source] if _will_run(producer) else causes.get(source, [])
-        if _will_run(status):
+            found += [source] if will_run(producer) else causes.get(source, [])
+        if will_run(status):
             if step not in MECHANICAL_STEPS:
                 forecast.running.append(step)
         elif status.state == STATUS_CACHE_HIT and found:
@@ -81,7 +81,7 @@ def _may_change(producer: StepStatus, step: str) -> bool:
     return any("groups" in part for part in producer.changed_parts)
 
 
-def _calls(steps: list[str]) -> str:
+def calls_text(steps: list[str]) -> str:
     counts = Counter(model_router.STEP_TO_MODEL[step].removesuffix("-model") for step in steps)
     parts = [f"{counts[name]} {name}" for name in ("strong", "medium", "fast") if counts[name]]
     return ", ".join(parts) or "none"
@@ -92,10 +92,10 @@ def forecast_lines(forecast: CascadeForecast) -> list[str]:
     next `llm generate` calls no model and changes no input."""
     if not forecast.running and not forecast.possible:
         return []
-    lines = [f"  model calls of the next 'llm generate': {_calls(forecast.running)}"]
+    lines = [f"  model calls of the next 'llm generate': {calls_text(forecast.running)}"]
     possible = forecast.possible_calls()
     if possible:
-        lines[0] += f"; up to {_calls(possible)} more if steps rewrite their files:"
+        lines[0] += f"; up to {calls_text(possible)} more if steps rewrite their files:"
     by_cause: dict[tuple[str, ...], list[str]] = {}
     for step in possible:
         by_cause.setdefault(tuple(forecast.possible[step]), []).append(step)

@@ -1,0 +1,7 @@
+{% macro badge(name, summary) -%}
+<span class="summary"><span class="label">{{ name }}</span>
+<span class="badge {{ summary.tone }}">{{ summary.text }}</span>
+{%- if summary.detail %} <span class="detail">{{ summary.detail | truncate(160) }}</span>{% endif %}</span>
+{%- endmacro %}
+{{ badge("steps", llm) }}
+{{ badge("Polygon", polygon) }}

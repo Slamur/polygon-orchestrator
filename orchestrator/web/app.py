@@ -1,0 +1,89 @@
+"""The web UI's pages. The server is for this machine only: `main.py` listens on 127.0.0.1,
+and the `Host` header is checked — otherwise a site open in the same browser could read the
+pages by pointing its own name at 127.0.0.1 (DNS rebinding).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from orchestrator.problem_paths import ProblemPathError, is_problem_dir, parse_problem_address
+from orchestrator.problem_state import collect_llm_state
+from orchestrator.web import views
+
+_WEB_DIR = Path(__file__).resolve().parent
+_ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
+# Everything comes from this server, and nothing is embedded elsewhere. The pages show the
+# current state, so the browser doesn't keep them.
+_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'self'; script-src 'self'; "
+    "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_ALLOWED_HOSTS)
+    app.mount("/static", StaticFiles(directory=_WEB_DIR / "static"), name="static")
+    pages = Jinja2Templates(directory=_WEB_DIR / "templates")
+
+    @app.middleware("http")
+    async def add_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.update(_HEADERS)
+        return response
+
+    def find_problem(address: str) -> tuple[Path, str]:
+        """(the root directory, the path in it) of an existing problem, otherwise a 404.
+        The address is checked by the same code as in the console, so `..` can't pass."""
+        try:
+            root, path = parse_problem_address(address)
+        except ProblemPathError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        problems_dir = Path(base_dir) / root
+        if not is_problem_dir(problems_dir / path):
+            raise HTTPException(404, f"no problem {address}")
+        return problems_dir, path
+
+    # The handlers are `def`, not `async def`: they read files and compute hashes, FastAPI
+    # runs them in threads.
+    @app.get("/", response_class=HTMLResponse)
+    def problem_list(request: Request):
+        return pages.TemplateResponse(
+            request, "problems.html", {"groups": views.problem_groups(base_dir)}
+        )
+
+    @app.get("/summary/{address:path}", response_class=HTMLResponse)
+    def problem_summary(request: Request, address: str):
+        """The badges of one problem of the list, loaded after the list itself."""
+        problems_dir, path = find_problem(address)
+        if views.has_old_layout(problems_dir / path):
+            llm = views.Summary(
+                views.TONE_NONE, "old layout", "any console command on the problem moves its files"
+            )
+        else:
+            llm = views.llm_summary(
+                collect_llm_state(
+                    path,
+                    prompts_dir=prompts_dir,
+                    problems_dir=problems_dir,
+                    templates_dir=templates_dir,
+                )
+            )
+        return pages.TemplateResponse(
+            request,
+            "_summary.html",
+            {"llm": llm, "polygon": views.polygon_summary(path, problems_dir)},
+        )
+
+    return app

@@ -683,6 +683,23 @@ the same directories. Deleted a directory — the statement in that language sta
 delete it there by hand. A problem whose statement lies directly in
 `statement/` is moved into `statement/<main language>/` by the very first command on it.
 
+### Web UI
+
+`orchestrator-ui` shows the state of the problems in the browser, on your machine only. It
+is for looking: it doesn't change the problems, call the model or go to Polygon — the
+commands are still run in the console.
+
+```bash
+pip install -e '.[web]'   # once; '.[dev]' includes it
+orchestrator-ui           # from the repository root, then open http://127.0.0.1:8765
+```
+
+The first page lists all problems of `problems/` and `examples/`: whether the generative steps
+are up to date, what the next `llm generate` runs and what needs you, and what isn't pushed to
+Polygon (by the local data: edits made on Polygon itself aren't visible). Reload the page to
+see the current state. On WSL2 open the same address in the Windows browser; `--port` changes
+the port, `--base-dir` — the directory containing `problems/` and `examples/`.
+
 ### Environment variables (`.env`)
 
 | Variable | Value |
