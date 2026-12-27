@@ -95,7 +95,8 @@ Addressing problems and groups — in `.claude/rules/cli.md`.
   `summary()`, and in `llm generate` it goes to `tests_survivors` like a survivor. Why: the
   tests don't really separate it from the intended solution. A borderline test neither stops
   the solution nor skips the rest of its group — a later test may be heavier. Only the time:
-  memory isn't measured locally. A solution around 1.5 TL may flip between runs — an extra
+  memory isn't measured locally. If the attempt fails, it isn't repeated in the same
+  conditions (`step-roles/3-tests.md`, `tests_survivors`). A solution around 1.5 TL may flip between runs — an extra
   call, accepted as a reason to look at the tests again.
   Test groups (`test_groups` in `constraints.yaml`, `orchestrator/checks/test_groups.py`):
   a test's group — the `-group=<N>` marker of its script line, the examples — group 0. The

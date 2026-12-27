@@ -506,7 +506,10 @@ What's important to know:
   with the report. An error of the problem itself (the validator rejects a test, the
   checker fails) isn't given to the model — fix the tests, the checker or the spec.
   A wrong solution no test from the script catches is only reported; so is a borderline `tl`
-  solution, whose slowest test is within 1.5 TL — `tests_survivors` adds tests for both.
+  solution, whose slowest test is within 1.5 TL — `tests_survivors` adds tests for both. If a `tl`
+  solution stays borderline after that, `llm generate` and `llm status` say so and the step doesn't
+  try it again until its code, the TL or the limits change (or with `--force`): leave it, change
+  the limits, or rename it to `tl_ok`.
 - **The checker tests failed** (`run_checker_tests` — after `run_ok`). The pipeline stops;
   `llm_reports/run_checker_tests.md` says which test of `checker_tests.yaml` got which
   verdict, whose input the validator rejects, or whose "correct" side the checker doesn't

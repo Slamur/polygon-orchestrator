@@ -108,6 +108,7 @@ from orchestrator.spec import (
 )
 from orchestrator.step_order import LLM_STEPS, POLYGON_STEP_ORDER
 from orchestrator.steps import tutorial_draft
+from orchestrator.steps.tests_survivors import failed_attempts_warning
 
 _OUTCOME_LABELS = {
     OUTCOME_CACHE_HIT: "cache hit",
@@ -308,6 +309,10 @@ def _print_pipeline_result(
 
     if result.stopped_uncertain:
         logger.info(f"  ! pipeline stopped for '{result.problem_id}' — see the step above")
+    # `problem_id` is a path of any depth: `problem_dir` without it is the root.
+    problems_dir = problem_dir.parents[len(Path(result.problem_id).parts) - 1]
+    for line in failed_attempts_warning(result.problem_id, problems_dir=problems_dir):
+        logger.warning(line)
 
 
 def _note_lines(notes) -> list[str]:
@@ -542,6 +547,8 @@ def cmd_llm_status(args: argparse.Namespace) -> int:
         templates_dir=args.templates_dir,
     )
     any_error = _print_step_statuses(args.problem_id, statuses, spec_error)
+    for line in failed_attempts_warning(args.problem_id, problems_dir=args.problems_dir):
+        print(line)
     for line in forecast_lines(forecast_cascade(statuses)):
         print(line)
     for line in [*_review_marks_warning(args), *_spec_differences_warning(args)]:
