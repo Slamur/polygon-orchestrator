@@ -65,7 +65,7 @@ tests for the wrong solutions no test catches) aren't counted.</p>
 <tbody>
 {% for step in steps %}
 <tr id="{{ step.name }}" class="{{ step.tone }}">
-<td><span class="name">{{ step.name }}</span><span class="detail">{{ step.title }} · {{ step.kind }}</span></td>
+<td><a class="name" href="/step/{{ address }}?name={{ step.name }}">{{ step.name }}</a><span class="detail">{{ step.title }} · {{ step.kind }}</span></td>
 <td><span class="badge {{ step.tone }}">{{ step.state }}</span></td>
 <td>{{ step.next_run }}</td>
 <td class="why">{{ step.detail }}</td>

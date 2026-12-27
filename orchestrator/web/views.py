@@ -32,6 +32,7 @@ from orchestrator.problem_paths import (
 from orchestrator.problem_state import LlmState
 from orchestrator.statement_languages import STATEMENT_DIRNAME
 from orchestrator.step_order import GATE_STEPS, ON_DEMAND_STEPS
+from orchestrator.web.reports import Block, diff_block
 
 # The tone of a badge, a CSS class: what is fine, what the next run does, what needs the author.
 TONE_OK = "ok"
@@ -197,6 +198,34 @@ def step_rows(state: LlmState) -> list[StepRow]:
         )
         for status in state.statuses
     ]
+
+
+@dataclass(frozen=True)
+class ChangeView:
+    """A changed part of the step's input or context (`steps.base.InputChange`) with its diff."""
+
+    name: str
+    old: str | None
+    new: str | None
+    context: bool
+    diff: Block
+
+
+def change_views(status: StepStatus) -> list[ChangeView] | None:
+    """`None` — what changed is unknown. The input first: it is what reruns the step."""
+    if status.changes is None:
+        return None
+    found = [
+        ChangeView(
+            change.name,
+            change.old,
+            change.new,
+            change.name in status.context_parts,
+            diff_block(change.old, change.new),
+        )
+        for change in status.changes
+    ]
+    return sorted(found, key=lambda change: change.context)
 
 
 def _kind(step_name: str) -> str:

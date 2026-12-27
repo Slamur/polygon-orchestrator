@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_blocks.html" import show %}
+{% block title %}{{ step.name }} · {{ address }}{% endblock %}
+{% block crumbs %} / <a href="/problem/{{ address }}">{{ address }}</a> / {{ step.name }}{% endblock %}
+
+{% macro step_links(names) -%}
+{% for name in names %}<a href="/step/{{ address }}?name={{ name }}">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endmacro %}
+
+{% block content %}
+<h1>{{ step.name }}</h1>
+<p class="muted">{{ step.title }} · {{ step.kind }}</p>
+<p><span class="badge {{ step.tone }}">{{ step.state }}</span> {{ meaning }}</p>
+<dl>
+{% if step.detail %}<dt>Why</dt><dd class="text">{{ step.detail }}</dd>{% endif %}
+{% if step.next_run %}<dt>Next <code>llm generate</code></dt><dd>{{ step.next_run }}</dd>{% endif %}
+<dt>Last run</dt><dd>{% if report %}<a href="/report/{{ address }}?name={{ step.name }}">report</a>
+<span class="muted">{{ report.written }}</span>{% else %}no report{% endif %}</dd>
+</dl>
+
+<h2>What changed in its input since the last run</h2>
+{% if changes is none %}
+<p>Unknown: the step has never run, or its cache entry doesn't keep the values.</p>
+{% else %}
+{% for change in changes %}
+<details open class="file"><summary><code>{{ change.name }}</code>
+<span class="muted">{% if change.old is none %}appeared{% elif change.new is none %}no longer there{% else %}changed{% endif %}
+{%- if change.context %}, context: doesn't rerun the step by itself{% endif %}</span>
+<span class="added">+{{ change.diff.added }}</span> <span class="removed">−{{ change.diff.removed }}</span></summary>
+{{ show(change.diff) }}
+</details>
+{% else %}
+<p>Nothing.</p>
+{% endfor %}
+{% endif %}
+
+<h2>What depends on it</h2>
+{% if direct %}
+<p>If it rewrites its files, these steps may become stale: {{ step_links(direct) }}.
+{% if indirect %}Through them: {{ step_links(indirect) }}.{% endif %}</p>
+{% else %}
+<p>No other step that calls the model takes its files as input.</p>
+{% endif %}
+{% if sources %}<p>It takes the files of {{ step_links(sources) }}.</p>{% endif %}
+{% endblock %}

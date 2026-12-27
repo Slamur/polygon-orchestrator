@@ -11,9 +11,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from orchestrator.pipeline import STATUS_UNKNOWN
+from orchestrator.cascade import affected_steps
+from orchestrator.pipeline import STATUS_UNKNOWN, STEP_DEPENDENCIES
 from orchestrator.problem_paths import (
     ProblemPathError,
     is_problem_dir,
@@ -49,6 +51,12 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
         response = await call_next(request)
         response.headers.update(_HEADERS)
         return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def error_page(request: Request, exc: StarletteHTTPException):
+        return pages.TemplateResponse(
+            request, "error.html", {"message": exc.detail}, status_code=exc.status_code
+        )
 
     def find_problem(address: str) -> tuple[Path, str]:
         """(the root directory, the path in it) of an existing problem, otherwise a 404.
@@ -116,6 +124,27 @@ def create_app(*, base_dir: Path, prompts_dir: Path, templates_dir: Path) -> Fas
                 "legend": views.STATE_LEGEND,
             }
         return pages.TemplateResponse(request, "problem.html", context)
+
+    @app.get("/step/{address:path}", response_class=HTMLResponse)
+    def step_page(request: Request, address: str, name: str):
+        problems_dir, path = find_problem(address)
+        state = llm_state(problems_dir, path)
+        row = next((row for row in views.step_rows(state) if row.name == name), None)
+        if row is None:
+            raise HTTPException(404, f"no step {name} of {address}: {state.spec_error or ''}")
+        status = next(status for status in state.statuses if status.step_name == name)
+        direct, indirect = affected_steps(name)
+        context = {
+            "address": problem_address(problems_dir, path),
+            "step": row,
+            "meaning": views.STATE_LEGEND[row.state][1],
+            "report": report_files(problems_dir / path).get(name),
+            "changes": views.change_views(status),
+            "sources": STEP_DEPENDENCIES.get(name, ()),
+            "direct": direct,
+            "indirect": indirect,
+        }
+        return pages.TemplateResponse(request, "step.html", context)
 
     @app.get("/report/{address:path}", response_class=HTMLResponse)
     def report_page(request: Request, address: str, name: str):

@@ -10,6 +10,7 @@ recognized stays text, and nothing here is HTML — the template escapes everyth
 from __future__ import annotations
 
 import datetime
+import difflib
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -116,6 +117,21 @@ def parse_report(text: str) -> list[Block]:
     return blocks
 
 
+def diff_block(old: str | None, new: str | None) -> Block:
+    """The diff of two texts as a `code` block; `None` — there's no such text."""
+    diff = difflib.unified_diff((old or "").splitlines(), (new or "").splitlines(), lineterm="")
+    # The first two lines are the names of the files, there are none here.
+    lines = list(diff)[2:]
+    block = Block("code", lines=[(_DIFF_CLASSES.get(line[:1], ""), line) for line in lines])
+    _count_changes(block)
+    return block
+
+
+def _count_changes(block: Block) -> None:
+    block.added = sum(name == "add" for name, _ in block.lines)
+    block.removed = sum(name == "del" for name, _ in block.lines)
+
+
 def _code_block(lines: Iterator[str], fence: re.Match[str]) -> Block:
     """The lines up to the closing fence (or the end of a cut file)."""
     indent, ticks, language = fence.groups()
@@ -131,8 +147,7 @@ def _code_block(lines: Iterator[str], fence: re.Match[str]) -> Block:
             # `---`/`+++` before the first hunk are the file names, inside it — changed lines.
             css_class = _DIFF_CLASSES.get(text[:1], "") if in_hunk else "meta"
         block.lines.append((css_class, text))
-    block.added = sum(name == "add" for name, _ in block.lines)
-    block.removed = sum(name == "del" for name, _ in block.lines)
+    _count_changes(block)
     return block
 
 

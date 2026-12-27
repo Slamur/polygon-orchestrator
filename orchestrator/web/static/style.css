@@ -44,10 +44,12 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-size: 13px; color: var(--muted); }
 td.why { width: 45%; min-width: 240px; font-size: 14px; overflow-wrap: anywhere; }
+td .name { white-space: nowrap; }
 tr.none { color: var(--muted); }
 tr:target { background: var(--panel); }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; }
-dd { margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
 .muted { color: var(--muted); font-size: 13px; }
 .report h1 { font-size: 22px; }
 .report h3, .report h4 { font-size: 15px; margin: 18px 0 6px; }

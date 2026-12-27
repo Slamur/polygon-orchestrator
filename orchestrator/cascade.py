@@ -73,6 +73,20 @@ def forecast_cascade(statuses: list[StepStatus]) -> CascadeForecast:
     return forecast
 
 
+def affected_steps(step_name: str) -> tuple[list[str], list[str]]:
+    """The steps that take the files of `step_name` as input: directly, and only through other
+    steps."""
+    direct = [step for step, sources in STEP_DEPENDENCIES.items() if step_name in sources]
+    reached = {step_name, *direct}
+    indirect = []
+    # `STEP_DEPENDENCIES` is in the order of the steps: the sources come before.
+    for step, sources in STEP_DEPENDENCIES.items():
+        if step not in reached and not reached.isdisjoint(sources):
+            reached.add(step)
+            indirect.append(step)
+    return direct, indirect
+
+
 def _may_change(producer: StepStatus, step: str) -> bool:
     """`constraints_from_spec` copies TL/ML and the groups' scoring: no step of the model takes
     TL/ML as input, so with only TL/ML changed it makes nothing stale."""
