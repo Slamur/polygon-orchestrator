@@ -187,3 +187,21 @@ suggestions beyond the spec) — in `.claude/rules/steps.md`, models — in
      `--survivor-rounds N` (1 by default, `0` — the step doesn't run) the step runs up
      to N times in one run, again even with the same survivors
      (`pipeline._survivor_rounds`).
+     **A failed attempt on a borderline solution** is remembered
+     (`orchestrator/steps/borderline_attempts.py`, `.cache/borderline_attempts.json`: per
+     solution only the last attempt, not a log) with a fingerprint of its conditions: the
+     solution's code and verdict, the TL, the input format, `algorithm_hint`,
+     `intended_complexity`, the spec's `special_guarantees` and the limits (the variables'
+     bounds, `special_property`) of the test groups where it must get TL — those it isn't said
+     to pass (`[...]` of its spec item, its `passes groups` comment); without groups — the full
+     ones. The main solution isn't part of it. Still borderline on the new tests in the same
+     conditions — it isn't in the step's request again, the other survivors are; nobody else
+     left — `skipped`. The conditions changed — the step runs again (`forced_rerun_reason`),
+     even if its own input is the same (the TL isn't in it). `--force` and the further rounds
+     of the same run try regardless. The attempt is judged only once its tests are in the
+     test-script; one that added no tests has failed at once. The end of `llm generate` and
+     `llm status` name such solutions: leave them, change the limits or rename them to
+     `tl_ok`. Only for solutions that are just borderline: one that no test catches or that
+     passes a group it should fail is an ordinary survivor. Why: the tests can't always
+     separate a borderline solution, and only the author can decide what to do with it;
+     every unrelated change of the step's input used to pay for the same failure again.

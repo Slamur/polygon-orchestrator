@@ -206,7 +206,8 @@ the user can see it) in the same PR.
     ├── checker_tests.yaml, checker_tests.auto.yaml  # the checker tests: the model's, of the examples
     ├── generators/*.cpp, test_script, solutions/*
     ├── polygon_state.json           # binding to Polygon + the sync base (not a cache)
-    ├── .cache/                      # step cache <step>.json and unapplied responses <step>.response.json
+    ├── .cache/                      # step cache <step>.json, unapplied responses <step>.response.json,
+    │                                # borderline_attempts.json (tests_survivors)
     ├── llm_generation.log, polygon.log, llm_reports/<step>.md
     ├── .llm_backup/, .llm_conflicts/, .pull_backup/, .fix_backup/, .tests_cache/
     └── **/<name>.removed            # files proposed for deletion: the author deletes them

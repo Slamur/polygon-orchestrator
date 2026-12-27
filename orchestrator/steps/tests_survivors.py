@@ -20,6 +20,11 @@ isn't part of it — it's the context of the call: so the design this step itsel
 doesn't make it `stale`. The survivors are still the same after the step — the next
 run doesn't call the model again for them; some of them were caught — the rest are a
 new input.
+
+A borderline time limit solution this step already tried to break in the same conditions and
+didn't (`borderline_attempts`) isn't in the request again (`exhausted`); it stays in the
+hashed input, so that dropping it doesn't call the model for the other survivors anew. The
+conditions changed since — the step runs again (`forced_rerun_reason`).
 """
 
 from __future__ import annotations
@@ -33,7 +38,12 @@ from orchestrator.limits import LIMITS_FILENAME, LimitsError, parse_limits
 from orchestrator.model_contracts import ModelResponse
 from orchestrator.problem_paths import TESTS_DESIGN_FILENAME, authoring_path
 from orchestrator.references import reference_documents
-from orchestrator.spec import ProblemSpec, TestGroupHint
+from orchestrator.spec import (
+    ProblemSpec,
+    SpecValidationError,
+    TestGroupHint,
+    load_problem_spec,
+)
 from orchestrator.step_inputs import CONTEXT, INPUT, select_inputs
 from orchestrator.steps.base import (
     CONSTRAINTS_ARTIFACT,
@@ -48,6 +58,15 @@ from orchestrator.steps.base import (
     require_constraints_yaml,
     run_generative_step,
     statement_io_section,
+)
+from orchestrator.steps.borderline_attempts import (
+    RETRY_FAILED,
+    attempt_failed,
+    expected_limits,
+    fingerprint,
+    load_attempts,
+    only_borderline,
+    record_attempts,
 )
 from orchestrator.steps.constraints_pick import set_spec_problem_id
 from orchestrator.steps.solutions import GATES, SOLUTIONS_SUBDIR, main_solution, solution_files
@@ -80,20 +99,101 @@ def survivors(
     return sorted(found, key=lambda s: s["name"])
 
 
+def _fingerprints(
+    problem_id: str, spec: ProblemSpec, found: list[dict[str, Any]], *, problems_dir: Path
+) -> dict[str, str]:
+    """The current conditions of each solution of `found` that is only borderline."""
+    problem_dir = Path(problems_dir) / problem_id
+    files = solution_files(problem_dir)
+    time_limit = _time_limit(problem_dir)
+    result = {}
+    for survivor in found:
+        path = files.get(survivor["name"])
+        if path is None or not only_borderline(survivor):
+            continue
+        code = path.read_text(encoding="utf-8")
+        limits = expected_limits(problem_dir, code, spec)
+        result[survivor["name"]] = fingerprint(survivor, code, spec, time_limit, limits)
+    return result
+
+
+def exhausted(
+    problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
+) -> list[dict[str, Any]]:
+    """The survivors that are borderline after a failed attempt to break them in the same
+    conditions."""
+    problem_dir = Path(problems_dir) / problem_id
+    attempts = load_attempts(problem_dir)
+    if not attempts:
+        return []
+    found = survivors(problem_id, spec, problems_dir=problems_dir)
+    current = _fingerprints(problem_id, spec, found, problems_dir=problems_dir)
+    return [
+        survivor
+        for survivor in found
+        if (name := survivor["name"]) in current
+        and name in attempts
+        and attempt_failed(attempts[name], current[name], problem_dir)
+    ]
+
+
+def failed_attempts_warning(problem_id: str, *, problems_dir: Path = PROBLEMS_DIR) -> list[str]:
+    """For the author, as lines: the `exhausted` solutions and what can be done about them;
+    empty — there are none (or no readable spec: the command reports that itself)."""
+    try:
+        spec = load_problem_spec(problem_id, problems_dir=problems_dir)
+    except (SpecValidationError, OSError):
+        return []
+    found = exhausted(problem_id, spec, problems_dir=problems_dir)
+    if not found:
+        return []
+    time_limit = _time_limit(Path(problems_dir) / problem_id)
+    against = f" with a TL of {time_limit:g}s" if time_limit is not None else ""
+    return [
+        "warning: borderline time limit solutions — tests_survivors tried to break them and "
+        "didn't, it won't try again while the solution and the limits are the same:",
+        *(f"  {s['name']}: its slowest test runs {s['max_seconds']}s{against}" for s in found),
+        "  leave them as they are, change the limits or the TL, or rename them to tl_ok "
+        f"('llm generate --step {STEP_NAME} --force' tries again)",
+    ]
+
+
+def forced_rerun_reason(
+    problem_id: str, spec: ProblemSpec, upstream_artifacts: dict[str, Any] | None = None
+) -> str | None:
+    """A borderline solution's last attempt was made in other conditions — some of them (the
+    TL, the intended complexity) aren't in the step's input."""
+    changed = _inputs(problem_id, upstream_artifacts)["changed_attempts"]
+    if not changed:
+        return None
+    return (
+        f"the code, the TL or the limits of {', '.join(changed)} changed since the last attempt "
+        "to break it"
+    )
+
+
 def skip_detail(
     spec: ProblemSpec, *, problem_id: str, problems_dir: Path = PROBLEMS_DIR
 ) -> str | None:
     if spec.solutions is None:
         return "spec has no 'solutions' section — no wrong solutions to catch"
-    if not survivors(problem_id, spec, problems_dir=problems_dir):
+    found = survivors(problem_id, spec, problems_dir=problems_dir)
+    if not found:
         return "the tests from the script catch every wrong solution"
+    if not RETRY_FAILED.get():
+        tried = exhausted(problem_id, spec, problems_dir=problems_dir)
+        if len(tried) == len(found):
+            names = ", ".join(survivor["name"] for survivor in tried)
+            return f"only borderline solutions are left, the last attempt to break them failed: {names}"
     return None
 
 
 def load_inputs(
     problem_id: str, spec: ProblemSpec, *, problems_dir: Path = PROBLEMS_DIR
 ) -> dict[str, Any]:
-    """The survivors with their code, the main solution and the current design."""
+    """The survivors with their code, the main solution and the current design; `exhausted` —
+    the names of those left out of the request, `fingerprints` — the conditions of the
+    borderline ones, `changed_attempts` — those whose last attempt was made in other ones."""
     problem_dir = Path(problems_dir) / problem_id
     files = solution_files(problem_dir)
     found = [
@@ -101,10 +201,20 @@ def load_inputs(
         for survivor in survivors(problem_id, spec, problems_dir=problems_dir)
         if survivor["name"] in files
     ]
+    fingerprints = _fingerprints(problem_id, spec, found, problems_dir=problems_dir)
+    attempts = load_attempts(problem_dir)
+    tried = [] if RETRY_FAILED.get() else exhausted(problem_id, spec, problems_dir=problems_dir)
     main = main_solution(files)
     design_path = authoring_path(problem_dir, TESTS_DESIGN_FILENAME)
     return {
         "survivors": found,
+        "exhausted": [survivor["name"] for survivor in tried],
+        "fingerprints": fingerprints,
+        "changed_attempts": [
+            name
+            for name, value in fingerprints.items()
+            if name in attempts and attempts[name].get("fingerprint") != value
+        ],
         "main": {main: files[main].read_text(encoding="utf-8")} if main else {},
         "design": design_path.read_text(encoding="utf-8") if design_path.is_file() else None,
         "time_limit_seconds": _time_limit(problem_dir),
@@ -302,6 +412,7 @@ def run_step(
         require_constraints_yaml(STEP_NAME, problem_id, upstream_artifacts)
     )
     inputs = _inputs(problem_id, upstream_artifacts)
+    requested = [s for s in inputs["survivors"] if s["name"] not in inputs["exhausted"]]
     limits = parse_design_limits(constraints_yaml)
     current = parse_tests_design(inputs["design"], limits)
     current_plan = build_tests_plan(current, limits, spec.problem_id)
@@ -311,7 +422,7 @@ def run_step(
         "constraints_yaml": constraints_yaml,
         "design": inputs["design"],
         "main": inputs["main"],
-        "survivors": inputs["survivors"],
+        "survivors": requested,
         "time_limit_seconds": inputs["time_limit_seconds"],
         "each_test_groups": each_test_targets(current_plan, limits.groups or []),
     }
@@ -329,7 +440,7 @@ def run_step(
         check_design_extends(current, parse_tests_design(text, limits))
         plan_from_design(text, constraints_yaml, spec.problem_id)
 
-    return run_generative_step(
+    result = run_generative_step(
         step_name=STEP_NAME,
         problem_id=problem_id,
         context=context,
@@ -344,5 +455,14 @@ def run_step(
         problems_dir=problems_dir,
         templates_dir=templates_dir,
         extra_context_documents=extra_context_documents(spec, templates_dir=templates_dir),
-        postprocess_artifacts=_postprocess(spec, current, inputs["survivors"], constraints_yaml),
+        postprocess_artifacts=_postprocess(spec, current, requested, constraints_yaml),
     )
+    if not result.conflicts:
+        names = {survivor["name"] for survivor in requested}
+        design = primary_artifact_path(problem_id, spec, problems_dir=problems_dir)
+        record_attempts(
+            Path(problems_dir) / problem_id,
+            {name: value for name, value in inputs["fingerprints"].items() if name in names},
+            new_tests=parse_tests_design(design.read_text(encoding="utf-8"), limits) != current,
+        )
+    return result

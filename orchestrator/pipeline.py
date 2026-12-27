@@ -92,6 +92,7 @@ from orchestrator.steps.base import (
     StepRevision,
     StepUncertainError,
 )
+from orchestrator.steps.borderline_attempts import RETRY_FAILED
 from orchestrator.steps.checker_tests_check import CHECKER_TESTS_GATE
 from orchestrator.steps.gates import STATUS_FAILED as GATE_FAILED
 from orchestrator.steps.gates import GateFailedError
@@ -726,6 +727,10 @@ def run_pipeline(
 
     `tutorial_refs` — the solutions from `--ref` for `tutorial_draft` (`_load_upstream`).
 
+    A borderline time limit solution `tests_survivors` already failed to break in the same
+    conditions isn't tried again (`borderline_attempts`), except with `force`/`fresh` and in
+    the further rounds of this run.
+
     `survivor_rounds` — how many times `tests_survivors` may extend the plan in one run
     (`_survivor_rounds`); `0` — it doesn't run.
 
@@ -788,6 +793,7 @@ def run_pipeline(
         for step_name in steps:
             module = _STEP_MODULES[step_name]
             logger.info("[%s] step started", step_name)
+            RETRY_FAILED.set(force or fresh or apply_pending or step_name in round_reasons)
 
             skip_detail = _optional_skip_detail(step_name, spec, problem_id, problems_dir)
             if skip_detail is None and step_name == SURVIVORS_STEP and survivor_rounds == 0:
@@ -1032,12 +1038,14 @@ def run_pipeline(
         return True
 
     token = CHECK_REVISIONS.set(0 if apply_pending else revise_attempts)
+    retry_token = RETRY_FAILED.set(False)
     try:
         if not run_revising(steps_to_run, {}) or not revising:
             return result
         _survivor_rounds(result, run_revising, survivor_rounds)
     finally:
         CHECK_REVISIONS.reset(token)
+        RETRY_FAILED.reset(retry_token)
     return result
 
 
