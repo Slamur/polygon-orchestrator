@@ -132,9 +132,10 @@ def needs_attention(statuses: list[StepStatus]) -> list[StepStatus]:
     found = []
     running: set[str] = set()
     for status in statuses:
-        # The local runs have no dependencies there: they read almost everything.
-        sources = STEP_DEPENDENCIES.get(status.step_name, running)
-        waits = not running.isdisjoint(sources)
+        if status.step_name in GATE_STEPS:  # they read almost everything
+            waits = bool(running)
+        else:
+            waits = not running.isdisjoint(STEP_DEPENDENCIES.get(status.step_name, ()))
         if status.state in _ATTENTION_STATES or (status.state == STATUS_BLOCKED and not waits):
             found.append(status)
         elif status.step_name not in ON_DEMAND_STEPS and will_run(status):
